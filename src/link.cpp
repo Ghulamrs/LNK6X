@@ -929,6 +929,14 @@ bool Link::allocate()
     for (size_t i = 0; i < unnamed.size(); i++) order.push_back(unnamed[i]);
     for (size_t k = 0; k < order.size(); k++) outs[order[k]].rank = (int)k;
 
+    /*  **A program too large for its memory is said with both numbers** (1.3). The first section
+     *  that finds no room used to end the link under its own name alone - `.stack: does not fit
+     *  in SHRAM` for a program whose code had grown, which reads as a stack to enlarge. The
+     *  allocation now runs to its end, so that the range's `used` is what the whole program
+     *  asks of it, and the message gives that beside what the range has. */
+    std::string unfit;
+    Range *unfit_in = 0;
+
     for (size_t k = 0; k < order.size(); k++) {
         OutSec &o = outs[order[k]];
         Range *r = o.run.empty() ? 0 : cmd.range(o.run);
@@ -948,7 +956,7 @@ bool Link::allocate()
             u32 at = align_up(r->origin + r->used, o.align > 8 ? o.align : 8);
             o.addr = at; o.size = o.reserve;
             at += o.reserve;
-            if (at - r->origin > r->length) { err = o.name + ": does not fit in " + r->name; return false; }
+            if (at - r->origin > r->length && unfit.empty()) { unfit = o.name; unfit_in = r; }
             r->used = at - r->origin;
             continue;
         }
@@ -1057,8 +1065,16 @@ bool Link::allocate()
         o.addr = at;
         at = lay_out(o.addr, true);
         o.size = at - o.addr;
-        if (at - r->origin > r->length) { err = o.name + ": does not fit in " + o.run; return false; }
+        if (at - r->origin > r->length && unfit.empty()) { unfit = o.name; unfit_in = r; }
         if (!in_gap) r->used = at - r->origin;
+    }
+    if (!unfit.empty()) {
+        char b[200];
+        snprintf(b, sizeof b, " - the program needs %lu bytes there and %s has %lu (%lu too many); %s is the first section without room",
+                 (unsigned long)unfit_in->used, unfit_in->name.c_str(), (unsigned long)unfit_in->length,
+                 (unsigned long)(unfit_in->used - unfit_in->length), unfit.c_str());
+        err = unfit + ": does not fit in " + unfit_in->name + b;
+        return false;
     }
 
     int sb = out_index(".bss");
