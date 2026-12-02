@@ -720,6 +720,29 @@ bool Link::build_sections()
         }
     }
 
+    /*  **.gride.dwtag is carried the same way** - the variables c90, cpp11 and shalimar name with
+     *  .dwtag (-g), kept by asm6x as text: no relocations, the parts one after another, for
+     *  sim6747 --run --debug to show a function's locals. Only the objects on the command line
+     *  carry one; an image built without -g stays as it was. */
+    for (size_t mi = 0; mi < cmdMods && mi < mods.size(); mi++)
+        for (size_t si = 1; si < mods[mi].secs.size(); si++) {
+            InSec &c = mods[mi].secs[si];
+            if ((c.flags & SHF_ALLOC) || c.type != SHT_PROGBITS || c.name != ".gride.dwtag" || c.size == 0) continue;
+            int oi = out_index(".gride.dwtag");
+            if (oi < 0) {
+                OutSec o;
+                o.name = ".gride.dwtag"; o.flags = 0; o.entsize = 0;
+                o.type = SHT_PROGBITS; o.addr = 0; o.size = 0; o.align = 1; o.offset = 0;
+                o.pflags = 0; o.progbits = true; o.debug = true;
+                outs.push_back(o);
+                oi = (int)outs.size() - 1;
+            }
+            c.out = oi;
+            c.live = true;
+            outs[oi].parts.push_back((int)all.size());
+            all.push_back(&c);
+        }
+
     /*  A `{ *(.text:early) *(.text) *(.text:*) }` list is an order, not decoration: the parts
      *  that a pattern names come first, in the order the patterns were written, and whatever
      *  the list does not name keeps the order it was read in after them. */
@@ -906,6 +929,14 @@ bool Link::allocate()
     for (size_t i = 0; i < unnamed.size(); i++) order.push_back(unnamed[i]);
     for (size_t k = 0; k < order.size(); k++) outs[order[k]].rank = (int)k;
 
+    /*  **A program too large for its memory is said with both numbers** (1.3). The first section
+     *  that finds no room used to end the link under its own name alone - `.stack: does not fit
+     *  in SHRAM` for a program whose code had grown, which reads as a stack to enlarge. The
+     *  allocation now runs to its end, so that the range's `used` is what the whole program
+     *  asks of it, and the message gives that beside what the range has. */
+    std::string unfit;
+    Range *unfit_in = 0;
+
     for (size_t k = 0; k < order.size(); k++) {
         OutSec &o = outs[order[k]];
         Range *r = o.run.empty() ? 0 : cmd.range(o.run);
@@ -925,7 +956,7 @@ bool Link::allocate()
             u32 at = align_up(r->origin + r->used, o.align > 8 ? o.align : 8);
             o.addr = at; o.size = o.reserve;
             at += o.reserve;
-            if (at - r->origin > r->length) { err = o.name + ": does not fit in " + r->name; return false; }
+            if (at - r->origin > r->length && unfit.empty()) { unfit = o.name; unfit_in = r; }
             r->used = at - r->origin;
             continue;
         }
@@ -1034,8 +1065,16 @@ bool Link::allocate()
         o.addr = at;
         at = lay_out(o.addr, true);
         o.size = at - o.addr;
-        if (at - r->origin > r->length) { err = o.name + ": does not fit in " + o.run; return false; }
+        if (at - r->origin > r->length && unfit.empty()) { unfit = o.name; unfit_in = r; }
         if (!in_gap) r->used = at - r->origin;
+    }
+    if (!unfit.empty()) {
+        char b[200];
+        snprintf(b, sizeof b, " - the program needs %lu bytes there and %s has %lu (%lu too many); %s is the first section without room",
+                 (unsigned long)unfit_in->used, unfit_in->name.c_str(), (unsigned long)unfit_in->length,
+                 (unsigned long)(unfit_in->used - unfit_in->length), unfit.c_str());
+        err = unfit + ": does not fit in " + unfit_in->name + b;
+        return false;
     }
 
     int sb = out_index(".bss");
