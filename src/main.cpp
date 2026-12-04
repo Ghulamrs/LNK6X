@@ -5,6 +5,7 @@
  *  archives at all.
  */
 #include "lnk.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -44,18 +45,43 @@ bool Link::run()
             place_cinit();
         } else if (!fix_up()) return false;       /* nothing moved: the same words, checked */
     }
+    /*  --map: beside the program and under its name, as a CCS project names its own (${ProjName}.map). The
+     *  builds ask for it so, each planner knowing the output and none needing a name of its own for the map. */
+    if (opt.map.empty() && opt.map_beside && !opt.out.empty()) {
+        const size_t slash = opt.out.find_last_of("/\\"), dot = opt.out.rfind('.');
+        opt.map = (dot != std::string::npos && (slash == std::string::npos || dot > slash) ? opt.out.substr(0, dot) : opt.out) + ".map";
+    }
     if (!opt.map.empty()) write_map();
     return write_image();
 }
 
-/*  A map in lnk6x's layout, as far as the sections go: each output section, then each input
- *  piece with its run address, size, module and section name. Enough to diff against the
- *  oracle's map line by line - which is how the differences below were found. */
+/*  A map in lnk6x's layout: each output section, then each input piece with its run address,
+ *  size, module and section name - enough to diff against the oracle's map line by line, which
+ *  is how the differences below were found - and, since 1.5 (the user's "Could we have provision
+ *  to generate a map file of a tms6747 project"), what stands around that in TI's map: the output
+ *  file and the entry point before it, the memory configuration with what each range holds and
+ *  has left, and after it every global symbol with its address, by name and then by address. */
 void Link::write_map()
 {
     FILE *f = fopen(opt.map.c_str(), "w");
-    if (!f) return;
-    fprintf(f, "SECTION ALLOCATION MAP\n\n");
+    if (!f) { fprintf(stderr, "lnk6x: warning: the map %s cannot be written\n", opt.map.c_str()); return; }
+    fprintf(f, "******************************************************************************\n");
+    fprintf(f, "               GRIDE lnk6x 1.5 - TMS320C6000 linker, TI ELF\n");
+    fprintf(f, "******************************************************************************\n\n");
+    fprintf(f, "OUTPUT FILE NAME:   <%s>\n", opt.out.c_str());
+    fprintf(f, "ENTRY POINT SYMBOL: \"%s\"  address: %08x\n\n\n", opt.entry.c_str(), entry_addr);
+    fprintf(f, "MEMORY CONFIGURATION\n\n");
+    fprintf(f, "         name            origin    length      used     unused\n");
+    fprintf(f, "----------------------  --------  ---------  --------  --------\n");
+    for (size_t i = 0; i < cmd.mem.size(); i++) {
+        const Range &r = cmd.mem[i];
+        fprintf(f, "  %-20s  %08x   %08x  %08x  %08x\n", r.name.c_str(), r.origin, r.length, r.used,
+                r.length >= r.used ? r.length - r.used : 0);
+    }
+    fprintf(f, "\n\nSECTION ALLOCATION MAP\n\n");
+    fprintf(f, " output                                  attributes/\n");
+    fprintf(f, "section   page    origin      length       input sections\n");
+    fprintf(f, "--------  ----  ----------  ----------   ----------------\n");
     for (size_t i = 0; i < outs.size(); i++) {
         const OutSec &o = outs[i];
         if (!o.size && o.parts.empty()) continue;
@@ -93,6 +119,25 @@ void Link::write_map()
         fprintf(f, "\n[%u trampolines]\n[%u trampoline calls]\n\n",
                 (unsigned)tramps.size(), (unsigned)ncalls);
     }
+    /*  Every name the link defined that is in the image, with the address it came to: the table by name,
+     *  then by address. A name whose section was eliminated has no address and is left out. */
+    std::vector<std::pair<std::string, u32> > byName;
+    const std::string kept = err;
+    for (std::map<std::string, std::pair<int, int> >::const_iterator d = defined.begin(); d != defined.end(); ++d) {
+        u32 a = 0;
+        if (d->first.empty() || !in_image(d->second.first, d->second.second)) continue;
+        if (!sym_addr(d->second.first, d->second.second, a)) continue;
+        byName.push_back(std::make_pair(d->first, a));
+    }
+    err = kept;                                  /* sym_addr says why a name has no address: not this link's error */
+    std::vector<std::pair<u32, std::string> > byAddress;
+    for (size_t i = 0; i < byName.size(); i++) byAddress.push_back(std::make_pair(byName[i].second, byName[i].first));
+    std::sort(byAddress.begin(), byAddress.end());
+    fprintf(f, "GLOBAL SYMBOLS: SORTED ALPHABETICALLY BY Name\n\naddress   name\n-------   ----\n");
+    for (size_t i = 0; i < byName.size(); i++) fprintf(f, "%08x  %s\n", byName[i].second, byName[i].first.c_str());
+    fprintf(f, "\n\nGLOBAL SYMBOLS: SORTED BY Symbol Address\n\naddress   name\n-------   ----\n");
+    for (size_t i = 0; i < byAddress.size(); i++) fprintf(f, "%08x  %s\n", byAddress[i].first, byAddress[i].second.c_str());
+    fprintf(f, "\n[%u symbols]\n", (unsigned)byName.size());
     fclose(f);
 }
 
@@ -104,10 +149,15 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         // As every program of the toolchain answers it: its name, its number and what it is, then the copyright.
-        if (a == "--version") { printf("lnk6x 1.5 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
+        if (a == "--version") { printf("lnk6x 1.6 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
         if (a == "-o" && i + 1 < argc)      { lk.opt.out = argv[++i]; continue; }
         if (starts(a, "--output_file="))    { lk.opt.out = a.substr(14); continue; }
         if (a == "-m" && i + 1 < argc)      { lk.opt.map = argv[++i]; continue; }
+        /* 1.5: TI's other spellings - --map_file=name, and the name against the letter as CCS writes it
+           (-m"Hello.map") - but not -mv6740, the compiler's silicon version, which is let pass below */
+        if (starts(a, "--map_file="))       { lk.opt.map = a.substr(11); continue; }
+        if (a == "--map")                   { lk.opt.map_beside = true; continue; }
+        if (starts(a, "-m") && a.size() > 2 && !(a[2] == 'v' && a.size() > 3 && a[3] >= '0' && a[3] <= '9')) { lk.opt.map = a.substr(2); continue; }
         if (a == "-i" && i + 1 < argc)      { lk.opt.libdirs.push_back(argv[++i]); continue; }
         if (starts(a, "-i"))                { lk.opt.libdirs.push_back(a.substr(2)); continue; }
         if (a == "-e" && i + 1 < argc)      { lk.opt.entry = argv[++i]; lk.opt.entry_given = true; continue; }

@@ -202,6 +202,7 @@ struct Options {
      *  7.4.4 does, where the default is CCS 7.4's 8.2.2, the bed's oracle. Today that is only
      *  .cinit's alignment and its record table's: 4 against 8 (docs/known.md). */
     bool cgt744 = false;
+    bool map_beside = false;             /* --map: the map is <the output without its extension>.map */
     bool model_given, entry_given;       /* whether the command line said so itself */
     long stack_size, heap_size, args_size; /* -1 unless the command line gave one */
     Options() : entry("_c_int00"), ram_model(true), rom_model(false), verbose(false),
