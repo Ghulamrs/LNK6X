@@ -168,6 +168,14 @@ struct Cmd {
      *  nothing, 1 = --ram_model, 2 = --rom_model. */
     int model;
     std::string entry;
+    /*  1.6: what the file says beyond its MEMORY and SECTIONS, which was stepped over without a word -
+     *  TI's board files name their libraries in it (`-l ..\..\lib\evmc6747bsl.lib`) and may name
+     *  objects, and `-i dir` adds to where a library is looked for. The inputs are linked where the
+     *  command file stands among the command line's; a relative name is the current directory's, then
+     *  the command file's own. */
+    std::vector<std::string> inputs, libdirs;
+    /*  The names the preprocessor knows: --define=NAME[=value] on the command line, #define in the file. */
+    std::map<std::string, std::string> defines;
     /*  lnk6x's own defaults, 1 kB each, where neither the line nor the file names a size. */
     Cmd() : stack_size(0x400), heap_size(0x400), args_size(0), model(0) {}
     bool parse(const std::string &path, std::string &err);
@@ -184,6 +192,7 @@ struct OutSec {
     std::vector<int> parts;      /* indices into Link::all, in allocation order */
     bool progbits;               /* a fill makes an empty section initialised */
     bool unnamed = false;        /* the command file does not name it: laid after all it does */
+    std::string beside;          /* 1.7: the named section whose range an unnamed one went into (.bss for .neardata) */
     bool debug = false;          /* .debug_line: not allocated, no address, carried into the file after the loaded sections */
     int  rank = -1;              /* its place in the last allocation order */
     std::string load, run;
@@ -196,6 +205,8 @@ struct Seg { u32 offset, vaddr, paddr, filesz, memsz, flags, align; };
 struct Options {
     std::string out, map, entry, cmdfile;
     std::vector<std::string> inputs;
+    size_t cmdpos = 0;                   /* how many inputs came before the command file: its own go there (1.6) */
+    std::vector<std::pair<std::string, std::string> > defines;   /* --define=NAME[=value]; an empty value is --undefine (1.6) */
     std::vector<std::string> libdirs;
     bool ram_model, rom_model, verbose;
     /*  --cgt=7.4.4: lay out what the two versions of lnk6x lay out differently as CCS 5.5's
@@ -223,10 +234,24 @@ struct Archive {
         return i == first.end() ? 0 : &i->second;
     }
     size_t longnames_at;                               /* the `//` member's data, 0 when none */
+    /*  1.6: a member that is TI COFF (CCS 3.x's ar6x, before EABI): its names carry COFF's leading
+     *  underscore, so none matched what an EABI object asks for and the library was passed over in
+     *  silence - the link then failed on the names as unresolved. Its leaf, or empty. */
+    std::string coff_member;
     Archive() : longnames_at(0) {}
     bool load(const std::string &path, std::string &err);
     bool member(u32 off, Module &m, std::string &err) const;
 };
+
+/*  TI COFF, which CCS 3.x and TI's compilers before EABI write: COFF1 and COFF2 begin with their
+ *  version, 0x00C1 or 0x00C2, and COFF0 with the C6000's target id, 0x0099 - little-endian, all of
+ *  them. lnk6x links TI ELF alone (1.6). */
+inline bool is_ti_coff(const u8 *p, size_t n)
+{
+    return n >= 20 && p[1] == 0 && (p[0] == 0xC1 || p[0] == 0xC2 || p[0] == 0x99);
+}
+const char *const coff_advice = " - TI COFF, which CCS 3.x and TI's compilers before EABI write, and lnk6x links TI ELF alone: "
+                                "build it from its sources in the project (GRIDE's compilers write ELF), or with TI's compiler and --abi=eabi";
 
 struct Link {
     Options opt;

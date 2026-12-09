@@ -12,7 +12,16 @@
 
 bool Link::run()
 {
+    for (size_t i = 0; i < opt.defines.size(); i++) {
+        if (opt.defines[i].second.empty()) cmd.defines.erase(opt.defines[i].first);
+        else cmd.defines[opt.defines[i].first] = opt.defines[i].second;
+    }
     if (!cmd.parse(opt.cmdfile, err)) return false;
+    /*  1.6: what the file names is linked where the file stands among the line's inputs, and where
+     *  it says to look is looked in after the line's own -i directories. */
+    if (opt.cmdpos > opt.inputs.size()) opt.cmdpos = opt.inputs.size();
+    opt.inputs.insert(opt.inputs.begin() + (std::ptrdiff_t)opt.cmdpos, cmd.inputs.begin(), cmd.inputs.end());
+    opt.libdirs.insert(opt.libdirs.end(), cmd.libdirs.begin(), cmd.libdirs.end());
     /*  What the command file said, where the command line did not say it itself. RIDE writes
      *  the model into the file and passes none on the line. Which of the two wins when both
      *  speak is not something the bed shows; the line is taken to, as the nearer word. */
@@ -51,6 +60,27 @@ bool Link::run()
         const size_t slash = opt.out.find_last_of("/\\"), dot = opt.out.rfind('.');
         opt.map = (dot != std::string::npos && (slash == std::string::npos || dot > slash) ? opt.out.substr(0, dot) : opt.out) + ".map";
     }
+    /*  1.6: **a section the command file does not place is said**, as TI's linker says it
+     *  (#10247-D). It goes in the first range with room for it, which is whatever the file lists
+     *  first - in TI's board files that is the reset vectors or the ARM's RAM - and was put there
+     *  without a word. 1.7: one put beside its relative (link.cpp: .neardata with .bss) is a note,
+     *  which says so. */
+    for (size_t i = 0; i < outs.size(); i++) {
+        const OutSec &o = outs[i];
+        if (!o.unnamed || o.debug || (!o.size && o.parts.empty())) continue;
+        std::string in;
+        for (size_t r = 0; r < cmd.mem.size(); r++)
+            if (o.addr >= cmd.mem[r].origin && o.addr - cmd.mem[r].origin < cmd.mem[r].length) { in = cmd.mem[r].name; break; }
+        if (!o.beside.empty()) {
+            fprintf(stderr, "lnk6x: note: %s is not in %s's SECTIONS - it is put at 0x%08x%s%s, with %s, which the file places "
+                            "there (a section TI's EABI compilers write and a command file of COFF's days does not name)\n",
+                    o.name.c_str(), opt.cmdfile.c_str(), o.addr, in.empty() ? "" : " in ", in.c_str(), o.beside.c_str());
+            continue;
+        }
+        fprintf(stderr, "lnk6x: warning: %s is not in %s's SECTIONS - it is put at 0x%08x%s%s, the first range with room for "
+                        "it; name it there (%s > RANGE) to say where it goes\n",
+                o.name.c_str(), opt.cmdfile.c_str(), o.addr, in.empty() ? "" : " in ", in.c_str(), o.name.c_str());
+    }
     if (!opt.map.empty()) write_map();
     return write_image();
 }
@@ -66,7 +96,7 @@ void Link::write_map()
     FILE *f = fopen(opt.map.c_str(), "w");
     if (!f) { fprintf(stderr, "lnk6x: warning: the map %s cannot be written\n", opt.map.c_str()); return; }
     fprintf(f, "******************************************************************************\n");
-    fprintf(f, "               GRIDE lnk6x 1.5 - TMS320C6000 linker, TI ELF\n");
+    fprintf(f, "               GRIDE lnk6x 1.7 - TMS320C6000 linker, TI ELF\n");
     fprintf(f, "******************************************************************************\n\n");
     fprintf(f, "OUTPUT FILE NAME:   <%s>\n", opt.out.c_str());
     fprintf(f, "ENTRY POINT SYMBOL: \"%s\"  address: %08x\n\n\n", opt.entry.c_str(), entry_addr);
@@ -149,7 +179,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         // As every program of the toolchain answers it: its name, its number and what it is, then the copyright.
-        if (a == "--version") { printf("lnk6x 1.6 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
+        if (a == "--version") { printf("lnk6x 1.8 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
         if (a == "-o" && i + 1 < argc)      { lk.opt.out = argv[++i]; continue; }
         if (starts(a, "--output_file="))    { lk.opt.out = a.substr(14); continue; }
         if (a == "-m" && i + 1 < argc)      { lk.opt.map = argv[++i]; continue; }
@@ -170,6 +200,16 @@ int main(int argc, char **argv)
         if (starts(a, "--args="))           { lk.opt.args_size = strtol(a.c_str() + 7, 0, 0); continue; }
         if (a == "-stack" && i + 1 < argc)  { lk.opt.stack_size = strtol(argv[++i], 0, 0); continue; }
         if (a == "-heap" && i + 1 < argc)   { lk.opt.heap_size = strtol(argv[++i], 0, 0); continue; }
+        /* 1.6: the command file's preprocessor names - DSP_CORE for CCS's OMAPL137.cmd; NAME alone is 1, as -D is */
+        if (starts(a, "--define=")) {
+            std::string d = a.substr(9);
+            size_t eq = d.find('=');
+            std::string n = d.substr(0, eq), v = eq == std::string::npos ? std::string("1") : d.substr(eq + 1);
+            if (n.empty()) { fprintf(stderr, "lnk6x: --define= wants a name\n"); return 2; }
+            lk.opt.defines.push_back(std::make_pair(n, v));
+            continue;
+        }
+        if (starts(a, "--undefine=")) { lk.opt.defines.push_back(std::make_pair(a.substr(11), std::string())); continue; }
         if (a == "--cgt=7.4.4")             { lk.opt.cgt744 = true;  continue; }
         if (a == "--cgt=8.2.2")             { lk.opt.cgt744 = false; continue; }
         if (starts(a, "-mv") || starts(a, "--abi=") || a == "-c" || a == "-cr"
@@ -180,13 +220,13 @@ int main(int argc, char **argv)
         // a command file by its extension whatever its case (BOARD.CMD was taken for an object, and the usage printed);
         // this linker reads one: a second is said and left out, where the last one given silently replaced the rest (1.4)
         if (a.size() > 4 && a[a.size() - 4] == '.' && (a[a.size() - 3] | 0x20) == 'c' && (a[a.size() - 2] | 0x20) == 'm' && (a[a.size() - 1] | 0x20) == 'd') {
-            if (lk.opt.cmdfile.empty()) lk.opt.cmdfile = a;
+            if (lk.opt.cmdfile.empty()) { lk.opt.cmdfile = a; lk.opt.cmdpos = lk.opt.inputs.size(); }
             else fprintf(stderr, "lnk6x: warning: %s is not read - one command file is linked, and that is %s\n", a.c_str(), lk.opt.cmdfile.c_str());
             continue;
         }
         lk.opt.inputs.push_back(a);
     }
-    if (lk.opt.cmdfile.empty() || lk.opt.inputs.empty()) {
+    if (lk.opt.cmdfile.empty() || lk.opt.inputs.empty()) {   /* a command file that names every input still wants one here */
         fprintf(stderr, "usage: lnk6x [-mv6740] [--abi=eabi] <command file> object...\n"
                         "             [--ram_model] [-e sym] -o image.out [-m image.map]\n");
         return 2;

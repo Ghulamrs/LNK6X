@@ -172,9 +172,11 @@ bool Link::read_inputs()
         if (b.size() >= 8 && memcmp(&b[0], "!<arch>\n", 8) == 0) {
             Archive a;
             if (!a.load(path, err)) return false;
+            if (!a.coff_member.empty()) { err = path + coff_advice + " (its first member, " + a.coff_member + ", is COFF)"; return false; }
             libs.push_back(a);
             continue;
         }
+        if (is_ti_coff(b.empty() ? (const u8 *)"" : &b[0], b.size())) { err = path + coff_advice; return false; }
         Module m;
         if (!elf_read(b.empty() ? (const u8 *)"" : &b[0], b.size(), basename_of(path), m, err)) return false;
         mods.push_back(m);
@@ -1027,7 +1029,27 @@ bool Link::allocate()
             /*  A section this command file never names - q12's `.mybss`, from a `.usect` -
              *  is allocated after the named ones, in the first range that still has room for
              *  it. q12 puts it at 0xC0000064, after `.neardata`, in the only range there is
-             *  (the review's N12). */
+             *  (the review's N12).
+             *
+             *  1.7: **an EABI section a COFF-era command file does not know goes with its relative**
+             *  where the file names that one: .neardata, .data and .rodata with .bss (the data page
+             *  the compiler reaches them through), .fardata with .far, .c6xabi.exidx and .extab with
+             *  .const, .init_array with .cinit. The EVM-C6747 BSL's linker.cmd, written for CCS 3.3,
+             *  puts all it names in SHAREDRAM, and the first range with room was the ARM's RAM at
+             *  0xFFFF0000, where the DSP's program does not load. */
+            static const char *const kin[][2] = {
+                { ".neardata", ".bss" }, { ".data", ".bss" }, { ".rodata", ".bss" }, { ".fardata", ".far" },
+                { ".c6xabi.exidx", ".const" }, { ".c6xabi.extab", ".const" }, { ".init_array", ".cinit" } };
+            for (size_t kn = 0; kn < sizeof kin / sizeof kin[0] && !r; kn++) {
+                if (o.name != kin[kn][0]) continue;
+                for (size_t j = 0; j < outs.size() && !r; j++) {
+                    if (outs[j].name != kin[kn][1] || outs[j].unnamed || outs[j].run.empty()) continue;
+                    Range *m = cmd.range(outs[j].run);
+                    if (!m) continue;
+                    u32 at = align_up(m->origin + m->used, o.align);
+                    if (lay_out(at, false) - m->origin <= m->length) { r = m; o.beside = kin[kn][1]; }
+                }
+            }
             for (size_t m = 0; m < cmd.mem.size() && !r; m++) {
                 u32 at = align_up(cmd.mem[m].origin + cmd.mem[m].used, o.align);
                 if (lay_out(at, false) - cmd.mem[m].origin <= cmd.mem[m].length) r = &cmd.mem[m];

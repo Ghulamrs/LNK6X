@@ -64,6 +64,25 @@ bool Archive::load(const std::string &path, std::string &err)
     /* the long-name member, `//`, when there is one: it follows the index */
     size_t q = body + isize; if (q & 1) q++;
     if (q + 60 <= bytes.size() && bytes[q] == '/' && bytes[q + 1] == '/') longnames_at = q + 60;
+
+    /*  1.6: the first object member says what the library is. A COFF one (CCS 3.x's ar6x) has
+     *  an index this reads, under COFF's names - `_EVMC6747_init` where an EABI object asks for
+     *  `EVMC6747_init` - so nothing was ever pulled from it and the link failed on the names. */
+    for (size_t m = 8; m + 60 <= bytes.size(); ) {
+        const u8 *mh = &bytes[m];
+        u32 ms = header_size(mh);
+        if (!(mh[0] == '/' && (mh[1] == ' ' || mh[1] == '/'))) {
+            size_t have = bytes.size() - (m + 60);
+            if (is_ti_coff(&bytes[m + 60], have < ms ? have : ms)) {
+                char raw[17]; memcpy(raw, mh, 16); raw[16] = 0;
+                char *sl = raw[0] == '/' ? 0 : strchr(raw, '/'); if (sl) *sl = 0;
+                for (int k = (int)strlen(raw) - 1; k >= 0 && raw[k] == ' '; k--) raw[k] = 0;
+                coff_member = raw;
+            }
+            break;
+        }
+        m += 60 + ms; if (m & 1) m++;
+    }
     return true;
 }
 
@@ -90,6 +109,7 @@ bool Archive::member(u32 off, Module &m, std::string &err) const
         for (int k = (int)strlen(raw) - 1; k >= 0 && raw[k] == ' '; k--) raw[k] = 0;
         leaf = raw;
     }
+    if (is_ti_coff(d, msize)) { err = name + "(" + leaf + ")" + coff_advice; return false; }
     return elf_read(d, msize, leaf, m, err);
 }
 
