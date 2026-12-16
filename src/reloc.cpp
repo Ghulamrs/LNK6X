@@ -39,6 +39,19 @@ const char *reloc_name(u32 type)
     case R_C6000_EHTYPE:  return "R_C6000_EHTYPE";
     case R_C6000_PCR_H16: return "R_C6000_PCR_H16";
     case R_C6000_PCR_L16: return "R_C6000_PCR_L16";
+    case R_C6000_SBR_U15_B: return "R_C6000_SBR_U15_B";
+    case R_C6000_SBR_U15_H: return "R_C6000_SBR_U15_H";
+    case R_C6000_SBR_U15_W: return "R_C6000_SBR_U15_W";
+    case R_C6000_SBR_S16:   return "R_C6000_SBR_S16";
+    case R_C6000_SBR_L16_B: return "R_C6000_SBR_L16_B";
+    case R_C6000_SBR_L16_H: return "R_C6000_SBR_L16_H";
+    case R_C6000_SBR_L16_W: return "R_C6000_SBR_L16_W";
+    case R_C6000_SBR_H16_B: return "R_C6000_SBR_H16_B";
+    case R_C6000_SBR_H16_H: return "R_C6000_SBR_H16_H";
+    case R_C6000_SBR_H16_W: return "R_C6000_SBR_H16_W";
+    case R_C6000_SBR_GOT_U15_W: return "R_C6000_SBR_GOT_U15_W";
+    case R_C6000_SBR_GOT_L16_W: return "R_C6000_SBR_GOT_L16_W";
+    case R_C6000_SBR_GOT_H16_W: return "R_C6000_SBR_GOT_H16_W";
     default:              return 0;
     }
 }
@@ -59,10 +72,28 @@ u32 reloc_width(u32 type)
  *  signed and counts words from the fetch packet, so the byte distance must be a multiple of
  *  four; ABS_S16 feeds MVK, which sign-extends; ABS16 and ABS8 are data and take either a
  *  signed or an unsigned value of their width. */
-static bool check_range(u32 type, u32 P, u32 V, std::string &err)
+static bool check_range(u32 type, u32 P, u32 V, u32 B, std::string &err)
 {
     int bits = 0; bool pcr = false; i64 lo = 0, hi = 0;
+    /*  1.9: **a near DP-relative access reaches 0..32767 units of its width above the static base**, and
+     *  the offset must be a whole number of them: LDW *+DP(x) cannot name a word past __TI_STATIC_BASE + 128 KB,
+     *  nor one below it - SPRAB89A 4.2.2.3 says the linker must then fail the link. */
+    if (type == R_C6000_SBR_U15_B || type == R_C6000_SBR_U15_H || type == R_C6000_SBR_U15_W) {
+        const int sh = type == R_C6000_SBR_U15_B ? 0 : type == R_C6000_SBR_U15_H ? 1 : 2;
+        const i64 d = (i64)(i32)(V - B);
+        if (d < 0 || (d >> sh) > 0x7FFF || (d & ((1 << sh) - 1))) {
+            char b[260];
+            snprintf(b, sizeof b, "the near data at 0x%08x is %+lld bytes from the static base 0x%08x "
+                     "(__TI_STATIC_BASE), where a near access of this width reaches 0..%d bytes above it - "
+                     "place it in .bss or .neardata, or declare it far", (unsigned)V, (long long)d,
+                     (unsigned)B, 0x7FFF << sh);
+            err = b; return false;
+        }
+        return true;
+    }
+    if (type == R_C6000_SBR_S16) V = V - B;
     switch (type) {
+    case R_C6000_SBR_S16: lo = -0x8000; hi = 0x7FFF; break;
     case R_C6000_PCR_S21: bits = 21; pcr = true; break;
     case R_C6000_PCR_S12: bits = 12; pcr = true; break;
     case R_C6000_PCR_S10: bits = 10; pcr = true; break;
@@ -141,7 +172,7 @@ void tramp_code(u8 *p, u32 V, u32 P)
 bool apply_reloc(u32 type, u8 *p, u32 P, u32 S, i32 A, u32 B, std::string &err, bool &range)
 {
     range = false;
-    if (!check_range(type, P, S + (u32)A, err)) { range = true; return false; }
+    if (!check_range(type, P, S + (u32)A, B, err)) { range = true; return false; }
     return apply(type, p, P, S, A, B, err);
 }
 
@@ -187,6 +218,28 @@ static bool apply(u32 type, u8 *p, u32 P, u32 S, i32 A, u32 B, std::string &err)
      *  word in .c6xabi.extab - lnk6x 7.4.4 writes fffffd40 for a type_info at 8000a7f4
      *  with __TI_STATIC_BASE at 8000aab4; the runtime adds DP back. */
     case R_C6000_EHTYPE:  wr32(p, V - B); break;
+    /*  1.9: **DP-relative, S + A - B, B the static base** (SPRAB89A 13.5, Table 31). The near forms put the
+     *  offset, in units of the access, in the ucst15 field of the load, store or ADDA (bits 8..22); S16 puts
+     *  it, signed, in MVK's field (bits 7..22); the L16 and H16 pairs put the low and the high half of the
+     *  scaled offset there for MVKL and MVKH - $DPR_word(x) and its byte and halfword kin. Checked by TI's
+     *  own objects run on sim6747 (cl6x 8.2.2, 8.3.13 and 8.5.0, -O0 to -O3 and -ms3), against cl. */
+    case R_C6000_SBR_U15_B: field(p, (V - B) & 0x7FFFu, 8, 15); break;
+    case R_C6000_SBR_U15_H: field(p, ((V - B) >> 1) & 0x7FFFu, 8, 15); break;
+    case R_C6000_SBR_U15_W: field(p, ((V - B) >> 2) & 0x7FFFu, 8, 15); break;
+    case R_C6000_SBR_S16:   field(p, (V - B) & 0xFFFFu, 7, 16); break;
+    case R_C6000_SBR_L16_B: field(p, (V - B) & 0xFFFFu, 7, 16); break;
+    case R_C6000_SBR_L16_H: field(p, ((u32)((i32)(V - B) >> 1)) & 0xFFFFu, 7, 16); break;
+    case R_C6000_SBR_L16_W: field(p, ((u32)((i32)(V - B) >> 2)) & 0xFFFFu, 7, 16); break;
+    case R_C6000_SBR_H16_B: field(p, ((V - B) >> 16) & 0xFFFFu, 7, 16); break;
+    case R_C6000_SBR_H16_H: field(p, ((u32)((i32)(V - B) >> 1) >> 16) & 0xFFFFu, 7, 16); break;
+    case R_C6000_SBR_H16_W: field(p, ((u32)((i32)(V - B) >> 2) >> 16) & 0xFFFFu, 7, 16); break;
+    case R_C6000_SBR_GOT_U15_W: case R_C6000_SBR_GOT_L16_W: case R_C6000_SBR_GOT_H16_W: {
+        char b[220];
+        snprintf(b, sizeof b, "relocation %s (%u) reaches its data through a global offset table, which "
+                 "position-independent code uses - lnk6x links a static program; compile without --pic and --dsbt",
+                 reloc_name(type), (unsigned)type);
+        err = b; return false;
+    }
     case R_C6000_PREL31: {
         u32 w = rd32(p);
         wr32(p, (w & 0x80000000u) | (((u32)((i32)(V - P) >> 1)) & 0x7FFFFFFFu));

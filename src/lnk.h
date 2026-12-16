@@ -8,6 +8,7 @@
 #ifndef LNK_H
 #define LNK_H
 
+#include <cstdio>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -75,6 +76,12 @@ enum {
     R_C6000_NONE = 0, R_C6000_ABS32 = 1, R_C6000_ABS16 = 2, R_C6000_ABS8 = 3,
     R_C6000_PCR_S21 = 4, R_C6000_PCR_S12 = 5, R_C6000_PCR_S10 = 6, R_C6000_PCR_S7 = 7,
     R_C6000_ABS_S16 = 8, R_C6000_ABS_L16 = 9, R_C6000_ABS_H16 = 10,
+    /*  1.9: DP-relative, from __TI_STATIC_BASE (B) - TI's compilers address every near global this way
+     *  (LDW *+DP(x)), and GRIDE's never do, so lnk6x refused every object of TI's that had one. */
+    R_C6000_SBR_U15_B = 11, R_C6000_SBR_U15_H = 12, R_C6000_SBR_U15_W = 13, R_C6000_SBR_S16 = 14,
+    R_C6000_SBR_L16_B = 15, R_C6000_SBR_L16_H = 16, R_C6000_SBR_L16_W = 17,
+    R_C6000_SBR_H16_B = 18, R_C6000_SBR_H16_H = 19, R_C6000_SBR_H16_W = 20,
+    R_C6000_SBR_GOT_U15_W = 21, R_C6000_SBR_GOT_L16_W = 22, R_C6000_SBR_GOT_H16_W = 23,
     /*  Met in the runtime and in every C++ program, and not applied here: what each one
      *  computes has not been read off the oracle yet, and a relocation applied by guesswork
      *  is a wrong image written in silence. docs/known.md has the measurements so far. */
@@ -213,12 +220,17 @@ struct Options {
      *  7.4.4 does, where the default is CCS 7.4's 8.2.2, the bed's oracle. Today that is only
      *  .cinit's alignment and its record table's: 4 against 8 (docs/known.md). */
     bool cgt744 = false;
-    bool map_beside = false;             /* --map: the map is <the output without its extension>.map */
+    bool map_beside = true;              /* the map is <the output without its extension>.map unless -m names it:
+                                            1.9 writes one for every link, refused or not (the user, 2026-12-16) */
     bool model_given, entry_given;       /* whether the command line said so itself */
     long stack_size, heap_size, args_size; /* -1 unless the command line gave one */
     Options() : entry("_c_int00"), ram_model(true), rom_model(false), verbose(false),
                 model_given(false), entry_given(false), stack_size(-1), heap_size(-1), args_size(-1) {}
 };
+
+/* demangle.cpp (1.9) */
+std::string demangle(const std::string &mangled);   /* a C++ name as written, or the name as it came */
+std::string base_name(const std::string &name);     /* its last plain identifier: f for _ZN1A1fEv, and for f */
 
 /* archive.cpp */
 struct Archive {
@@ -278,6 +290,18 @@ struct Link {
     void add_linker_symbols();
     void set_linker_symbols();
     void write_map();
+    /*  1.9: **a refused link still writes its map**, with the refusal at the head and whatever the link
+     *  had reached by then - the inputs it read, and once laid out the sections and symbols. */
+    void write_refused_map();
+    void write_relocations(FILE *f) const;
+    bool laid_out = false;
+    /*  1.9: **every unresolved name is said, not the first**: each with the objects that refer to it, and
+     *  the hints that the objects themselves give (a C++ name against a C definition, a helper TI's
+     *  compilers call). eliminate() collects them; unresolved_report() writes the message. */
+    std::map<std::string, std::vector<std::string> > unresolved;
+    std::string unresolved_report() const;
+    /*  1.9: the relocations the final fix_up applied, by type, and the objects that carried them - for the map. */
+    std::map<u32, std::pair<u32, std::vector<std::string> > > reloc_tally;
     std::vector<Archive> libs;                   /* the archives read_inputs opened */
     bool pull_symbol(const std::string &name);
     bool eliminate();

@@ -534,7 +534,70 @@ bool Link::eliminate()
             break;
         }
     }
+    if (!unresolved.empty()) { err = unresolved_report(); return false; }
     return true;
+}
+
+/*  1.9: **the unresolved names, all of them, each with what refers to it and what the link knows of it.**
+ *  The hints are only what the objects show:
+ *    - a C++ name (_Z...) whose plain name some object defines as C: the referring file was compiled as
+ *      C++ and the defining one as C, or the other way about - a mixed project compiles its .c files as
+ *      C++ (compile 1.12), so the header wants extern "C";
+ *    - a C name that some object defines only as C++: the same, from the other side;
+ *    - the same name defined as C++ with other parameter types: the declaration and the definition differ;
+ *    - __c6xabi_...: a helper TI's compilers call (SPRAB89A 8), which RTS6x does not have;
+ *    - _name where name is defined: TI COFF's leading underscore, in an object of COFF's days. */
+std::string Link::unresolved_report() const
+{
+    /*  1.10: the first line names them - it is the one line an IDE's error list shows, and "unresolved symbol:" alone
+     *  left the user to open the output to learn which (Black, a CCS project's libraries not linked, 2026-12-16). */
+    std::string r = unresolved.size() == 1 ? "unresolved symbol: " : std::to_string(unresolved.size()) + " unresolved symbols: ";
+    {
+        size_t k = 0;
+        for (std::map<std::string, std::vector<std::string> >::const_iterator u = unresolved.begin(); u != unresolved.end() && k < 6; ++u, ++k)
+            r += (k ? ", " : "") + demangle(u->first);
+        if (unresolved.size() > 6) r += " and " + std::to_string(unresolved.size() - 6) + " more";
+    }
+    for (std::map<std::string, std::vector<std::string> >::const_iterator u = unresolved.begin(); u != unresolved.end(); ++u) {
+        const std::string &n = u->first;
+        const std::string shown = demangle(n);
+        r += "\n  " + shown;
+        if (shown != n) r += "  [" + n + "]";
+        r += "\n      referred to by ";
+        for (size_t k = 0; k < u->second.size() && k < 4; k++) r += (k ? ", " : "") + u->second[k];
+        if (u->second.size() > 4) r += " and " + std::to_string(u->second.size() - 4) + " more";
+        const std::string base = base_name(n);
+        std::string hint;
+        if (n.compare(0, 2, "_Z") == 0) {
+            std::map<std::string, std::pair<int, int> >::const_iterator c = defined.find(base);
+            if (c != defined.end())
+                hint = "defined with C linkage - '" + base + "' - in " + mods[c->second.first].name + ", and asked for here by its C++ "
+                       "name: this file was compiled as C++ (a mixed project compiles .c as C++) without extern \"C\" on the "
+                       "declaration; give it extern \"C\" in the header both include";
+            else
+                for (std::map<std::string, std::pair<int, int> >::const_iterator d = defined.begin(); d != defined.end(); ++d)
+                    if (d->first.compare(0, 2, "_Z") == 0 && base_name(d->first) == base) {
+                        hint = "defined as " + demangle(d->first) + " in " + mods[d->second.first].name +
+                               " - the declaration and the definition differ in their parameters or scope";
+                        break;
+                    }
+        } else if (n.compare(0, 9, "__c6xabi_") == 0) {
+            hint = "a helper TI's compilers call (SPRAB89A 8) that RTS6x does not have - say which compiler and options made it";
+        } else {
+            for (std::map<std::string, std::pair<int, int> >::const_iterator d = defined.begin(); d != defined.end(); ++d)
+                if (d->first.compare(0, 2, "_Z") == 0 && base_name(d->first) == n) {
+                    hint = "defined with C++ linkage - " + demangle(d->first) + " - in " + mods[d->second.first].name + ", and asked "
+                           "for here by its C name: the definition was compiled as C++ (a mixed project compiles .c as C++) without "
+                           "extern \"C\"; give its declaration extern \"C\" in the header both include";
+                    break;
+                }
+            if (hint.empty() && n.size() > 1 && n[0] == '_' && defined.count(n.substr(1)))
+                hint = "'" + n.substr(1) + "' is defined: the leading underscore is TI COFF's, from an object or library of "
+                       "COFF's days - rebuild it with --abi=eabi";
+        }
+        if (!hint.empty()) r += "\n      " + hint;
+    }
+    return r;
 }
 
 /*  The archive member that defines one name, taken as read_inputs takes members - for the
@@ -579,10 +642,14 @@ bool Link::follow(std::pair<int, int> at)
                     /*  An undefined weak reference is not an error: it is zero, and it pulls
                      *  nothing in with it (q14 - lnk6x keeps it as UNDEF WEAK). */
                     if ((y.info >> 4) == STB_WEAK) continue;
-                    err = "unresolved symbol: " + y.name; return false;
+                    std::vector<std::string> &by = unresolved[y.name];     /* 1.9: said with the rest, after */
+                    if (std::find(by.begin(), by.end(), mods[at.first].name) == by.end()) by.push_back(mods[at.first].name);
+                    continue;
                 }
             } else if (y.shndx == SHN_UNDEF) {
-                err = "unresolved symbol: " + y.name; return false;
+                std::vector<std::string> &by = unresolved[y.name];
+                if (std::find(by.begin(), by.end(), mods[at.first].name) == by.end()) by.push_back(mods[at.first].name);
+                continue;
             }
             if (tx == SHN_ABS || tx == SHN_UNDEF || tx >= mods[tm].secs.size()) continue;
             InSec &t = mods[tm].secs[tx];
@@ -792,6 +859,26 @@ bool Link::build_sections()
          *  just as unknown to it, are 6 and q20's .myconst is 2. */
         if (!o.parts.empty() && o.name.compare(0, 4, ".far") == 0) o.flags |= SHF_WRITE;
     }
+    /*  **A .stack the command file does not name is made all the same** (1.8), as TI's linker
+     *  makes it (#10247-D), wherever the runtime asks for __TI_STACK_END or __TI_STACK_SIZE.
+     *  No input contributes to it, so no output section came of it above, and set_linker_symbols
+     *  found none: __TI_STACK_END stayed 0 and the program started with its stack pointer
+     *  there (the user's TI c6747.cmd less its .stack line). allocate() sizes it --stack_size
+     *  and puts it beside .bss. */
+    if (lnk_mod >= 0 && out_index(".stack") < 0) {
+        bool asked = false;
+        for (size_t k = 0; k < mods[lnk_mod].syms.size() && !asked; k++)
+            asked = mods[lnk_mod].syms[k].name == "__TI_STACK_END" || mods[lnk_mod].syms[k].name == "__TI_STACK_SIZE";
+        if (asked) {
+            OutSec o;
+            o.name = ".stack";
+            standard_flags(o.name, o.flags, o.entsize);
+            o.type = SHT_NOBITS; o.addr = 0; o.size = 0; o.align = 8; o.offset = 0; o.pflags = 0;
+            o.progbits = false;
+            o.unnamed = true;
+            outs.push_back(o);
+        }
+    }
     return true;
 }
 
@@ -949,6 +1036,20 @@ bool Link::allocate()
             continue;
         }
         if (o.parts.empty()) {                       /* .stack, .sysmem: size without input */
+            /*  1.8: one the file does not name goes beside .bss, as the unnamed data sections
+             *  below do, or else into the first range with room - not into the first range
+             *  whatever its size, which in TI's c6747.cmd is L1D, the data cache. */
+            if (!r && o.unnamed) {
+                for (size_t j = 0; j < outs.size() && !r; j++) {
+                    if (outs[j].name != ".bss" || outs[j].unnamed || outs[j].run.empty()) continue;
+                    Range *m = cmd.range(outs[j].run);
+                    if (m && align_up(m->origin + m->used, 8) + o.reserve - m->origin <= m->length) { r = m; o.beside = ".bss"; }
+                }
+                for (size_t m = 0; m < cmd.mem.size() && !r; m++)
+                    if (align_up(cmd.mem[m].origin + cmd.mem[m].used, 8) + o.reserve - cmd.mem[m].origin <= cmd.mem[m].length)
+                        r = &cmd.mem[m];
+                if (r) o.run = o.load = r->name;
+            }
             if (!r) r = cmd.mem.empty() ? 0 : &cmd.mem[0];
             if (!r) { err = o.name + ": no memory range for it"; return false; }
             /*  A section the linker alone sizes is writable, allocated and 8-aligned in its
@@ -1411,6 +1512,7 @@ bool Link::trampolines(bool &added)
 
 bool Link::layout()
 {
+    laid_out = true;                             /* 1.9: a refused link's map has sections to show from here on */
     if (!allocate()) return false;
     for (;;) {
         bool added = false;
@@ -1425,6 +1527,7 @@ bool Link::fix_up(bool check_range)
     /*  Every relocation out of range is named before the link stops, not only the first. */
     int bad = 0;
     err.clear();
+    reloc_tally.clear();                        /* 1.9: the map's, from the last pass */
     retarget_tramps();
     for (size_t t = 0; t < tramps.size(); t++) {
         tramps[t].calls.clear();
@@ -1457,6 +1560,14 @@ bool Link::fix_up(bool check_range)
                 if (t >= 0) {
                     tramps[t].calls.push_back(std::make_pair((int)i, rl.offset));
                     if (!pcr_s21_reaches(c->addr + rl.offset, S + (u32)A)) { S = all[tramps[t].in]->addr; A = 0; }
+                }
+            }
+            {
+                std::pair<u32, std::vector<std::string> > &t = reloc_tally[rl.type];
+                t.first++;
+                const std::string &mn = mods[c->module].name;
+                if (t.second.empty() || t.second.back() != mn) {
+                    if (std::find(t.second.begin(), t.second.end(), mn) == t.second.end()) t.second.push_back(mn);
                 }
             }
             std::string e2; bool range = false;

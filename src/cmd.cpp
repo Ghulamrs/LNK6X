@@ -119,6 +119,30 @@ std::string expand(const std::string &s, const Defines &defs, int depth = 0)
     return changed ? expand(out, defs, depth + 1) : out;
 }
 
+/*  A number as TI's linker reads one (1.8): C's `0x100`, `256` and `0400`, and the assembler's
+ *  `100h` - hex digits that start with a digit and end in h or H, as TI's own c6747.cmd writes
+ *  `L1D: o = 00F00000h l = 00008000h`. Read in C's way, `00F00000h` was octal 0 and stopped at
+ *  the F, and the range was refused as "not read as a range". `end`, when given, is left after
+ *  the number. */
+unsigned long long ti_number(const char *p, const char **end)
+{
+    size_t n = 0;
+    while (isxdigit((unsigned char)p[n])) n++;
+    if (n > 0 && isdigit((unsigned char)p[0]) && (p[n] == 'h' || p[n] == 'H') && !id_char(p[n + 1])) {
+        unsigned long long v = 0;
+        for (size_t k = 0; k < n; k++) {
+            char c = (char)tolower((unsigned char)p[k]);
+            v = v * 16 + (unsigned)(isdigit((unsigned char)c) ? c - '0' : c - 'a' + 10);
+        }
+        if (end) *end = p + n + 1;
+        return v;
+    }
+    char *e = 0;
+    unsigned long long v = strtoull(p, &e, 0);
+    if (end) *end = e;
+    return v;
+}
+
 /*  An #if's expression, C's precedence. */
 struct Expr {
     const std::string &s;
@@ -169,8 +193,8 @@ struct Expr {
         if (eat("-")) return -primary();
         if (eat("+")) return primary();
         if (isdigit((unsigned char)s[i])) {
-            char *e = 0;
-            long long v = (long long)strtoull(s.c_str() + i, &e, 0);
+            const char *e = 0;
+            long long v = (long long)ti_number(s.c_str() + i, &e);
             i = (size_t)(e - s.c_str());
             while (i < s.size() && strchr("uUlL", s[i])) i++;
             return v;
@@ -457,7 +481,7 @@ bool ends_with_ci(const std::string &s, const char *e)
     return true;
 }
 
-u32 number(const std::string &t) { return (u32)strtoul(t.c_str(), 0, 0); }
+u32 number(const std::string &t) { return (u32)ti_number(t.c_str(), 0); }
 
 /*  The body of a `{ ... }` input-section list, the opening brace already taken. Every
  *  `*(name)` - and a bare `name` - is recorded in the order it appears, because that order

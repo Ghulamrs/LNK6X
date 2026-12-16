@@ -33,6 +33,13 @@ bool Link::run()
     if (opt.stack_size >= 0) cmd.stack_size = (u32)opt.stack_size;
     if (opt.heap_size >= 0)  cmd.heap_size  = (u32)opt.heap_size;
     if (opt.args_size >= 0)  cmd.args_size  = (u32)opt.args_size;
+    /*  The map: beside the program and under its name, as a CCS project names its own (${ProjName}.map),
+     *  unless -m names it - and since 1.9 for every link, so that what the link did, or where it stopped,
+     *  is always there to read. Its name is settled first, so a refused link can write one too. */
+    if (opt.map.empty() && opt.map_beside && !opt.out.empty()) {
+        const size_t slash = opt.out.find_last_of("/\\"), dot = opt.out.rfind('.');
+        opt.map = (dot != std::string::npos && (slash == std::string::npos || dot > slash) ? opt.out.substr(0, dot) : opt.out) + ".map";
+    }
     if (!read_inputs())    return false;
     if (!eliminate())      return false;
     if (!build_sections()) return false;
@@ -54,12 +61,6 @@ bool Link::run()
             place_cinit();
         } else if (!fix_up()) return false;       /* nothing moved: the same words, checked */
     }
-    /*  --map: beside the program and under its name, as a CCS project names its own (${ProjName}.map). The
-     *  builds ask for it so, each planner knowing the output and none needing a name of its own for the map. */
-    if (opt.map.empty() && opt.map_beside && !opt.out.empty()) {
-        const size_t slash = opt.out.find_last_of("/\\"), dot = opt.out.rfind('.');
-        opt.map = (dot != std::string::npos && (slash == std::string::npos || dot > slash) ? opt.out.substr(0, dot) : opt.out) + ".map";
-    }
     /*  1.6: **a section the command file does not place is said**, as TI's linker says it
      *  (#10247-D). It goes in the first range with room for it, which is whatever the file lists
      *  first - in TI's board files that is the reset vectors or the ARM's RAM - and was put there
@@ -71,6 +72,13 @@ bool Link::run()
         std::string in;
         for (size_t r = 0; r < cmd.mem.size(); r++)
             if (o.addr >= cmd.mem[r].origin && o.addr - cmd.mem[r].origin < cmd.mem[r].length) { in = cmd.mem[r].name; break; }
+        if (o.name == ".stack") {                 /* 1.8: made by the linker, as TI's makes it */
+            fprintf(stderr, "lnk6x: note: .stack is not in %s's SECTIONS - it is made all the same, 0x%x bytes (-stack) at "
+                            "0x%08x%s%s%s%s, as TI's linker makes it; name it there (.stack > RANGE) to say where it goes\n",
+                    opt.cmdfile.c_str(), o.size, o.addr, in.empty() ? "" : " in ", in.c_str(),
+                    o.beside.empty() ? "" : ", with ", o.beside.c_str());
+            continue;
+        }
         if (!o.beside.empty()) {
             fprintf(stderr, "lnk6x: note: %s is not in %s's SECTIONS - it is put at 0x%08x%s%s, with %s, which the file places "
                             "there (a section TI's EABI compilers write and a command file of COFF's days does not name)\n",
@@ -96,7 +104,7 @@ void Link::write_map()
     FILE *f = fopen(opt.map.c_str(), "w");
     if (!f) { fprintf(stderr, "lnk6x: warning: the map %s cannot be written\n", opt.map.c_str()); return; }
     fprintf(f, "******************************************************************************\n");
-    fprintf(f, "               GRIDE lnk6x 1.7 - TMS320C6000 linker, TI ELF\n");
+    fprintf(f, "               GRIDE lnk6x 1.10 - TMS320C6000 linker, TI ELF\n");
     fprintf(f, "******************************************************************************\n\n");
     fprintf(f, "OUTPUT FILE NAME:   <%s>\n", opt.out.c_str());
     fprintf(f, "ENTRY POINT SYMBOL: \"%s\"  address: %08x\n\n\n", opt.entry.c_str(), entry_addr);
@@ -168,7 +176,61 @@ void Link::write_map()
     fprintf(f, "\n\nGLOBAL SYMBOLS: SORTED BY Symbol Address\n\naddress   name\n-------   ----\n");
     for (size_t i = 0; i < byAddress.size(); i++) fprintf(f, "%08x  %s\n", byAddress[i].first, byAddress[i].second.c_str());
     fprintf(f, "\n[%u symbols]\n", (unsigned)byName.size());
+    write_relocations(f);
     fclose(f);
+}
+
+/*  1.9: **what the relocations came to**: the static base the DP-relative ones count from and how far a near
+ *  access reaches, then each type the last pass applied, how many, and the objects that carried it. */
+void Link::write_relocations(FILE *f) const
+{
+    if (reloc_tally.empty()) return;
+    fprintf(f, "\n\nRELOCATIONS APPLIED\n\n");
+    fprintf(f, "static base (__TI_STATIC_BASE, DP = B14): %08x - a near byte reaches %08x, a near word %08x\n\n",
+            static_base, static_base + 0x7FFFu, static_base + (0x7FFFu << 2));
+    fprintf(f, "type                     count  objects\n");
+    fprintf(f, "-----------------------  -----  -------\n");
+    for (std::map<u32, std::pair<u32, std::vector<std::string> > >::const_iterator t = reloc_tally.begin(); t != reloc_tally.end(); ++t) {
+        const char *nm = reloc_name(t->first);
+        char ty[32];
+        if (nm) snprintf(ty, sizeof ty, "%s", nm); else snprintf(ty, sizeof ty, "type %u", (unsigned)t->first);
+        std::string objs;
+        for (size_t k = 0; k < t->second.second.size() && k < 6; k++) objs += (k ? ", " : "") + t->second.second[k];
+        if (t->second.second.size() > 6) objs += " and " + std::to_string(t->second.second.size() - 6) + " more";
+        fprintf(f, "%-23s  %5u  %s\n", ty, (unsigned)t->second.first, objs.c_str());
+    }
+}
+
+/*  1.9: the map of a link that was refused: why, at the head, and then what the link had reached - the
+ *  inputs it read, and when it had laid the sections out, the whole map as a finished link writes it. */
+void Link::write_refused_map()
+{
+    if (opt.map.empty()) return;
+    FILE *f = fopen(opt.map.c_str(), "w");
+    if (!f) return;
+    fprintf(f, "******************************************************************************\n");
+    fprintf(f, "               GRIDE lnk6x 1.10 - TMS320C6000 linker, TI ELF\n");
+    fprintf(f, "******************************************************************************\n\n");
+    fprintf(f, "OUTPUT FILE NAME:   <%s> - NOT WRITTEN, the link was refused:\n\n%s\n\n", opt.out.c_str(), err.c_str());
+    fprintf(f, "INPUT FILES READ\n\n");
+    for (size_t m = 0; m < mods.size(); m++) fprintf(f, "  %s%s\n", mods[m].name.c_str(), m < cmdMods ? "" : "  (from a library)");
+    fprintf(f, "\n");
+    fclose(f);
+    if (!laid_out) return;
+    /*  the rest as a finished link writes it, after the head above */
+    const std::string keep = opt.map;
+    opt.map += ".tmp";
+    write_map();
+    opt.map = keep;
+    FILE *in = fopen((keep + ".tmp").c_str(), "r");
+    FILE *out = fopen(keep.c_str(), "a");
+    if (in && out) {
+        char buf[4096]; size_t n;
+        while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
+    }
+    if (in) fclose(in);
+    if (out) fclose(out);
+    remove((keep + ".tmp").c_str());
 }
 
 static bool starts(const std::string &a, const char *p) { return a.compare(0, strlen(p), p) == 0; }
@@ -179,7 +241,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         // As every program of the toolchain answers it: its name, its number and what it is, then the copyright.
-        if (a == "--version") { printf("lnk6x 1.8 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
+        if (a == "--version") { printf("lnk6x 1.10 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
         if (a == "-o" && i + 1 < argc)      { lk.opt.out = argv[++i]; continue; }
         if (starts(a, "--output_file="))    { lk.opt.out = a.substr(14); continue; }
         if (a == "-m" && i + 1 < argc)      { lk.opt.map = argv[++i]; continue; }
@@ -233,7 +295,13 @@ int main(int argc, char **argv)
     }
     if (lk.opt.out.empty()) lk.opt.out = "a.out";
 
-    if (!lk.run()) { fprintf(stderr, "lnk6x: %s\n", lk.err.c_str()); return 1; }
+    if (!lk.run()) {
+        const std::string why = lk.err;
+        lk.write_refused_map();
+        fprintf(stderr, "lnk6x: %s\n", why.c_str());
+        if (!lk.opt.map.empty()) fprintf(stderr, "lnk6x: note: the map %s says what the link had reached\n", lk.opt.map.c_str());
+        return 1;
+    }
     if (lk.opt.verbose)
         for (size_t i = 0; i < lk.outs.size(); i++)
             if (lk.outs[i].size)
