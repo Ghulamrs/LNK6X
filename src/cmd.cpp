@@ -38,13 +38,21 @@ struct Lex {
     }
     /* a token is a run of the characters a name, a number or an option can be made of,
        or one punctuation mark */
+    /* 1.12: a comment ends a token. `.text > RAM//code` sent .text to a range "RAM//code";
+       `SECTIONS//all` was no SECTIONS, and its block was passed over with a warning a line,
+       the link going on with every section put where it fitted. TI's linker (8.2.2, 8.3.13
+       and 8.5.0) takes a comment against a name, a number or a brace as it takes one after
+       a blank. */
     std::string next() {
         skip();
         if (i >= s.size()) return std::string();
         char c = s[i];
         if (strchr("{}:,=><()", c)) { i++; return std::string(1, c); }
         size_t b = i;
-        while (i < s.size() && !strchr(" \t\r\n{}:,=><()", s[i])) i++;
+        while (i < s.size() && !strchr(" \t\r\n{}:,=><()", s[i])) {
+            if (s[i] == '/' && i + 1 < s.size() && (s[i + 1] == '*' || s[i + 1] == '/')) break;
+            i++;
+        }
         return s.substr(b, i - b);
     }
     std::string peek() { size_t k = i; std::string t = next(); i = k; return t; }
