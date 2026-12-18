@@ -96,7 +96,7 @@ bool Link::write_image()
      *  execute, and across a gap smaller than the next section's alignment (or 8). Grouped by a
      *  stricter rule, q30's .extab took .switch's group past a NOBITS .fardata, was aligned by
      *  .cinit's 8, and its offset drifted 4 from its address - two segments where lnk6x has one. */
-    bool lead_file = false;
+    bool lead_file = false, lead_parted = false;
     for (size_t k = 0, lead = 0, end = 0, flags = 0; k < placed.size(); k++) {
         const OutSec &o = outs[placed[k]];
         if (!o.size) continue;
@@ -112,12 +112,15 @@ bool Link::write_image()
         /*  and never a writable section with a read-only one: q30 under --ram_model has .fardata
          *  (RW) between .extab and .switch, and lnk6x gives it a segment of its own */
         const bool same_w = ((u32)flags & PF_W) == (o.pflags & PF_W);
-        if (start_align[lead] && file == lead_file && !((f & PF_W) && (f & PF_X)) && fits && same_w &&
+        /*  a section loaded apart from where it runs is a segment of its own: its p_paddr is the load place */
+        const bool parted = o.loadaddr && o.loadaddr != o.addr;
+        if (!parted && !lead_parted && start_align[lead] && file == lead_file && !((f & PF_W) && (f & PF_X)) && fits && same_w &&
             (o.addr == end || (near && same_x))) {
             if (o.align > start_align[lead]) start_align[lead] = o.align;
             flags = f;
         } else {
             lead = k; start_align[k] = o.align ? o.align : 1; flags = o.pflags; lead_file = file;
+            lead_parted = parted;
         }
         end = o.addr + o.size;
     }
@@ -309,6 +312,7 @@ bool Link::write_image()
 
     /* ------------------------------------------------------- the segments */
     segs.clear();
+    seg_outs.clear();
     /*  **A segment is a run of one kind of section - bytes from the file, or none -** that
      *  never mixes write with execute (q04 keeps .text and .data apart), and it may cross an
      *  alignment gap when the file has the same gap: q07's .const and .extab are two bytes
@@ -329,14 +333,16 @@ bool Link::write_image()
                 if (file) g.filesz = (o.offset + o.size) - g.offset;
                 g.flags = flags;
                 if (o.align > g.align) g.align = o.align;
+                seg_outs.back().push_back(placed[k]);
                 continue;
             }
         }
         Seg g;
-        g.offset = o.offset; g.vaddr = o.addr; g.paddr = o.addr;
+        g.offset = o.offset; g.vaddr = o.addr; g.paddr = (o.loadaddr && o.loadaddr != o.addr) ? o.loadaddr : o.addr;
         g.filesz = file ? o.size : 0;
         g.memsz = o.size; g.flags = o.pflags; g.align = o.align;
         segs.push_back(g);
+        seg_outs.push_back(std::vector<int>(1, placed[k]));
         seg_file.push_back(file);
     }
 

@@ -89,95 +89,10 @@ bool Link::run()
                         "it; name it there (%s > RANGE) to say where it goes\n",
                 o.name.c_str(), opt.cmdfile.c_str(), o.addr, in.empty() ? "" : " in ", in.c_str(), o.name.c_str());
     }
+    for (size_t i = 0; i < outs.size(); i++) if (!outs[i].loadaddr || !outs[i].size) outs[i].loadaddr = outs[i].addr;
+    const bool ok = write_image();
     if (!opt.map.empty()) write_map();
-    return write_image();
-}
-
-/*  A map in lnk6x's layout: each output section, then each input piece with its run address,
- *  size, module and section name - enough to diff against the oracle's map line by line, which
- *  is how the differences below were found - and, since 1.5 (the user's "Could we have provision
- *  to generate a map file of a tms6747 project"), what stands around that in TI's map: the output
- *  file and the entry point before it, the memory configuration with what each range holds and
- *  has left, and after it every global symbol with its address, by name and then by address. */
-void Link::write_map()
-{
-    FILE *f = fopen(opt.map.c_str(), "w");
-    if (!f) { fprintf(stderr, "lnk6x: warning: the map %s cannot be written\n", opt.map.c_str()); return; }
-    fprintf(f, "******************************************************************************\n");
-    fprintf(f, "               GRIDE lnk6x 1.12 - TMS320C6000 linker, TI ELF\n");
-    fprintf(f, "******************************************************************************\n\n");
-    fprintf(f, "OUTPUT FILE NAME:   <%s>\n", opt.out.c_str());
-    fprintf(f, "ENTRY POINT SYMBOL: \"%s\"  address: %08x\n\n\n", opt.entry.c_str(), entry_addr);
-    fprintf(f, "MEMORY CONFIGURATION\n\n");
-    fprintf(f, "         name            origin    length      used     unused\n");
-    fprintf(f, "----------------------  --------  ---------  --------  --------\n");
-    for (size_t i = 0; i < cmd.mem.size(); i++) {
-        const Range &r = cmd.mem[i];
-        fprintf(f, "  %-20s  %08x   %08x  %08x  %08x\n", r.name.c_str(), r.origin, r.length, r.used,
-                r.length >= r.used ? r.length - r.used : 0);
-    }
-    fprintf(f, "\n\nSECTION ALLOCATION MAP\n\n");
-    fprintf(f, " output                                  attributes/\n");
-    fprintf(f, "section   page    origin      length       input sections\n");
-    fprintf(f, "--------  ----  ----------  ----------   ----------------\n");
-    for (size_t i = 0; i < outs.size(); i++) {
-        const OutSec &o = outs[i];
-        if (!o.size && o.parts.empty()) continue;
-        fprintf(f, "%-10s 0    %08x    %08x\n", o.name.c_str(), o.addr, o.size);
-        for (size_t p = 0; p < o.parts.size(); p++) {
-            const InSec *c = all[o.parts[p]];
-            fprintf(f, "                  %08x    %08x     %s (%s)\n", c->addr, c->size,
-                    mods[c->module].name.c_str(), c->name.c_str());
-        }
-        fprintf(f, "\n");
-    }
-    /*  lnk6x's own table, as q15-far.map lays it out: the callee named by its input section
-     *  and offset, the trampoline by its symbol, then one line per call sent through it. */
-    if (!tramps.empty()) {
-        size_t ncalls = 0;
-        fprintf(f, "FAR CALL TRAMPOLINES\n\n");
-        fprintf(f, "callee name               trampoline name\n");
-        fprintf(f, "   callee addr  tramp addr   call addr  call info\n");
-        fprintf(f, "--------------  -----------  ---------  ----------------\n");
-        for (size_t t = 0; t < tramps.size(); t++) {
-            const Tramp &tr = tramps[t];
-            const Module &tm = mods[tr.tmod];
-            std::string sec = tr.tsec < (int)tm.secs.size() ? tm.secs[tr.tsec].name : "?";
-            fprintf(f, "$%s:%s$0x%x  %s\n", sec.c_str(), tm.name.c_str(), (unsigned)tr.toff, tr.name.c_str());
-            for (size_t k = 0; k < tr.calls.size(); k++) {
-                const InSec *c = all[tr.calls[k].first];
-                /* the callee and trampoline addresses on the first call's line only (q23) */
-                if (k == 0) fprintf(f, "   %08x     %08x  ", tr.target, all[tr.in]->addr);
-                else        fprintf(f, "%29s", "");
-                fprintf(f, "   %08x   %s (%s)\n", c->addr + tr.calls[k].second,
-                        mods[c->module].name.c_str(), c->name.c_str());
-            }
-            ncalls += tr.calls.size();
-        }
-        fprintf(f, "\n[%u trampolines]\n[%u trampoline calls]\n\n",
-                (unsigned)tramps.size(), (unsigned)ncalls);
-    }
-    /*  Every name the link defined that is in the image, with the address it came to: the table by name,
-     *  then by address. A name whose section was eliminated has no address and is left out. */
-    std::vector<std::pair<std::string, u32> > byName;
-    const std::string kept = err;
-    for (std::map<std::string, std::pair<int, int> >::const_iterator d = defined.begin(); d != defined.end(); ++d) {
-        u32 a = 0;
-        if (d->first.empty() || !in_image(d->second.first, d->second.second)) continue;
-        if (!sym_addr(d->second.first, d->second.second, a)) continue;
-        byName.push_back(std::make_pair(d->first, a));
-    }
-    err = kept;                                  /* sym_addr says why a name has no address: not this link's error */
-    std::vector<std::pair<u32, std::string> > byAddress;
-    for (size_t i = 0; i < byName.size(); i++) byAddress.push_back(std::make_pair(byName[i].second, byName[i].first));
-    std::sort(byAddress.begin(), byAddress.end());
-    fprintf(f, "GLOBAL SYMBOLS: SORTED ALPHABETICALLY BY Name\n\naddress   name\n-------   ----\n");
-    for (size_t i = 0; i < byName.size(); i++) fprintf(f, "%08x  %s\n", byName[i].second, byName[i].first.c_str());
-    fprintf(f, "\n\nGLOBAL SYMBOLS: SORTED BY Symbol Address\n\naddress   name\n-------   ----\n");
-    for (size_t i = 0; i < byAddress.size(); i++) fprintf(f, "%08x  %s\n", byAddress[i].first, byAddress[i].second.c_str());
-    fprintf(f, "\n[%u symbols]\n", (unsigned)byName.size());
-    write_relocations(f);
-    fclose(f);
+    return ok;
 }
 
 /*  1.9: **what the relocations came to**: the static base the DP-relative ones count from and how far a near
@@ -209,31 +124,22 @@ void Link::write_relocations(FILE *f) const
 void Link::write_refused_map()
 {
     if (opt.map.empty()) return;
-    FILE *f = fopen(opt.map.c_str(), "w");
+    /*  the head, then - once the sections were laid out - the map a finished link writes, all with
+     *  CRLF line ends as write_map writes them */
+    std::string head = "******************************************************************************\n"
+                       "               GRIDE lnk6x 1.12 - TMS320C6000 linker, TI ELF\n"
+                       "******************************************************************************\n\n"
+                       "OUTPUT FILE NAME:   <" + opt.out + "> - NOT WRITTEN, the link was refused:\n\n" + err + "\n\n"
+                       "INPUT FILES READ\n\n";
+    for (size_t m = 0; m < mods.size(); m++) head += "  " + mods[m].name + (m < cmdMods ? "" : "  (from a library)") + "\n";
+    head += "\n";
+    if (laid_out) head += map_text();
+    FILE *f = fopen(opt.map.c_str(), "wb");
     if (!f) return;
-    fprintf(f, "******************************************************************************\n");
-    fprintf(f, "               GRIDE lnk6x 1.12 - TMS320C6000 linker, TI ELF\n");
-    fprintf(f, "******************************************************************************\n\n");
-    fprintf(f, "OUTPUT FILE NAME:   <%s> - NOT WRITTEN, the link was refused:\n\n%s\n\n", opt.out.c_str(), err.c_str());
-    fprintf(f, "INPUT FILES READ\n\n");
-    for (size_t m = 0; m < mods.size(); m++) fprintf(f, "  %s%s\n", mods[m].name.c_str(), m < cmdMods ? "" : "  (from a library)");
-    fprintf(f, "\n");
+    std::string out;
+    for (size_t i = 0; i < head.size(); i++) { if (head[i] == '\n') out += '\r'; out += head[i]; }
+    fwrite(out.data(), 1, out.size(), f);
     fclose(f);
-    if (!laid_out) return;
-    /*  the rest as a finished link writes it, after the head above */
-    const std::string keep = opt.map;
-    opt.map += ".tmp";
-    write_map();
-    opt.map = keep;
-    FILE *in = fopen((keep + ".tmp").c_str(), "r");
-    FILE *out = fopen(keep.c_str(), "a");
-    if (in && out) {
-        char buf[4096]; size_t n;
-        while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
-    }
-    if (in) fclose(in);
-    if (out) fclose(out);
-    remove((keep + ".tmp").c_str());
 }
 
 static bool starts(const std::string &a, const char *p) { return a.compare(0, strlen(p), p) == 0; }
@@ -276,11 +182,12 @@ int main(int argc, char **argv)
         }
         if (starts(a, "--undefine=")) { lk.opt.defines.push_back(std::make_pair(a.substr(11), std::string())); continue; }
         if (a == "--cgt=7.4.4")             { lk.opt.cgt744 = true;  continue; }
+        if (a == "--map_relocations")       { lk.opt.map_relocs = true; continue; }
         if (a == "--cgt=8.2.2")             { lk.opt.cgt744 = false; continue; }
         if (starts(a, "-mv") || starts(a, "--abi=") || a == "-c" || a == "-cr"
             || a == "--no_compress" || starts(a, "--diag")) continue;
-        if (a == "-l" && i + 1 < argc)      { lk.opt.inputs.push_back(argv[++i]); continue; }
-        if (starts(a, "-l"))                { lk.opt.inputs.push_back(a.substr(2)); continue; }
+        if (a == "-l" && i + 1 < argc)      { lk.opt.inputs.push_back(argv[++i]); lk.opt.lnames.push_back(lk.opt.inputs.back()); continue; }
+        if (starts(a, "-l"))                { lk.opt.inputs.push_back(a.substr(2)); lk.opt.lnames.push_back(lk.opt.inputs.back()); continue; }
         if (a.size() > 1 && a[0] == '-')    { fprintf(stderr, "lnk6x: unknown option %s\n", argv[i]); return 2; }
         // a command file by its extension whatever its case (BOARD.CMD was taken for an object, and the usage printed);
         // this linker reads one: a second is said and left out, where the last one given silently replaced the rest (1.4)

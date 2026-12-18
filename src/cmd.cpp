@@ -491,16 +491,218 @@ bool ends_with_ci(const std::string &s, const char *e)
 
 u32 number(const std::string &t) { return (u32)ti_number(t.c_str(), 0); }
 
+/*  2026-12-18: the value of `sym = expr;`, as TI's linker reads one: C's operators and precedence over
+ *  numbers and the names the file has assigned above, ended by `;`. What TI's linker refuses is
+ *  refused with its words: `^` is an illegal input character, a name nothing assigned is an
+ *  undefined symbol, and a missing `;` is found at the next line's first token: "operator expected"
+ *  where that is a number, `expecting ";"` otherwise. */
+struct AsgExpr {
+    const std::string &s;
+    size_t i;
+    const std::map<std::string, u32> &known;
+    std::string bad, undef;
+    size_t at;                                  /* where the first fault is, for its line */
+    AsgExpr(const std::string &t, size_t from, const std::map<std::string, u32> &k)
+        : s(t), i(from), known(k), at(0) {}
+    void ws() {
+        for (;;) {
+            while (i < s.size() && isspace((unsigned char)s[i])) i++;
+            if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '*') {
+                size_t e = s.find("*/", i + 2);
+                i = (e == std::string::npos) ? s.size() : e + 2;
+                continue;
+            }
+            if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '/') { while (i < s.size() && s[i] != '\n') i++; continue; }
+            break;
+        }
+    }
+    void fail(const std::string &m) { if (bad.empty()) { bad = m; at = i; } }
+    std::string token_here() {
+        size_t e = i;
+        while (e < s.size() && !isspace((unsigned char)s[e]) && s[e] != ';') e++;
+        return s.substr(i, e - i);
+    }
+    bool eat(const char *op) {
+        ws();
+        size_t n = strlen(op);
+        if (s.compare(i, n, op) != 0) return false;
+        if (n == 1 && i + 1 < s.size()) {
+            char c = s[i + 1];
+            if ((op[0] == '<' && (c == '<' || c == '=')) || (op[0] == '>' && (c == '>' || c == '=')) ||
+                (op[0] == '&' && c == '&') || (op[0] == '|' && c == '|') || (op[0] == '!' && c == '=') ||
+                (op[0] == '=' && c == '='))
+                return false;
+        }
+        i += n;
+        return true;
+    }
+    long long primary() {
+        ws();
+        if (i >= s.size()) { fail("the expression ends early"); return 0; }
+        if (s[i] == '^') { fail("illegal input character:  \"^\""); return 0; }
+        if (eat("(")) { long long v = binary(1); if (!eat(")")) fail("a ( is not closed"); return v; }
+        if (eat("!")) return !primary();
+        if (eat("~")) return ~primary();
+        if (eat("-")) return -primary();
+        if (eat("+")) return primary();
+        if (isdigit((unsigned char)s[i])) {
+            const char *e = 0;
+            long long v = (long long)ti_number(s.c_str() + i, &e);
+            i = (size_t)(e - s.c_str());
+            return v;
+        }
+        if (s[i] == '.' && (i + 1 >= s.size() || !id_char(s[i + 1]))) {
+            fail("'.' is the current address, and lnk6x reads it only as `sym = .;` inside an output section's braces");
+            return 0;
+        }
+        if (id_start(s[i]) || s[i] == '$' || s[i] == '.') {
+            size_t b = i;
+            while (i < s.size() && (id_char(s[i]) || s[i] == '$' || s[i] == '.')) i++;
+            std::string id = s.substr(b, i - b);
+            std::map<std::string, u32>::const_iterator k = known.find(id);
+            if (k != known.end()) return (long long)k->second;
+            if (undef.empty()) undef = id;
+            return 0;
+        }
+        fail("illegal input character:  \"" + std::string(1, s[i]) + "\"");
+        return 0;
+    }
+    static int prec(const std::string &op) {
+        static const char *const ops[][4] = {
+            { "||" }, { "&&" }, { "|" }, { "&" }, { "==", "!=" },
+            { "<=", ">=", "<", ">" }, { "<<", ">>" }, { "+", "-" }, { "*", "/", "%" } };
+        for (int p = 0; p < 9; p++)
+            for (int k = 0; k < 4 && ops[p][k]; k++) if (op == ops[p][k]) return p + 1;
+        return 0;
+    }
+    std::string binop() {
+        static const char *const all[] = { "||", "&&", "==", "!=", "<=", ">=", "<<", ">>",
+                                           "|", "&", "<", ">", "+", "-", "*", "/", "%" };
+        for (size_t k = 0; k < sizeof all / sizeof *all; k++) {
+            size_t b = i;
+            if (eat(all[k])) { i = b; return all[k]; }
+            i = b;
+        }
+        return std::string();
+    }
+    long long binary(int min) {
+        long long l = primary();
+        for (;;) {
+            if (!bad.empty()) return l;
+            size_t b = i;
+            std::string op = binop();
+            int p = op.empty() ? 0 : prec(op);
+            if (!p || p < min) { i = b; return l; }
+            eat(op.c_str());
+            long long r = binary(p + 1);
+            if (op == "||") l = l || r;       else if (op == "&&") l = l && r;
+            else if (op == "|") l |= r;       else if (op == "&") l &= r;
+            else if (op == "==") l = l == r;  else if (op == "!=") l = l != r;
+            else if (op == "<=") l = l <= r;  else if (op == ">=") l = l >= r;
+            else if (op == "<") l = l < r;    else if (op == ">") l = l > r;
+            else if (op == "<<") l <<= (r & 63); else if (op == ">>") l = (long long)((unsigned long long)(u32)l >> (r & 63));
+            else if (op == "+") l += r;       else if (op == "-") l -= r;   else if (op == "*") l *= r;
+            else if (!r) { fail("division by zero"); l = 0; }
+            else if (op == "/") l /= r;       else l %= r;
+        }
+    }
+    /*  The whole statement, its `;` taken. */
+    u32 statement() {
+        long long v = binary(1);
+        ws();
+        if (bad.empty()) {
+            if (i < s.size() && s[i] == ';') i++;
+            else if (i < s.size() && s[i] == '^') fail("illegal input character:  \"^\"");
+            /* TI's two words for it: a number after an operand wants an operator, anything else the `;`
+               (its message doubles the quotes round the ;) */
+            else if (i < s.size() && isdigit((unsigned char)s[i])) fail("operator expected instead of \"" + token_here() + "\"");
+            else if (i < s.size()) fail("expecting \"\";\"\" instead of \"" + token_here() + "\"");
+            else fail("the assignment has no ;");
+        }
+        if (bad.empty() && !undef.empty()) { bad = "undefined symbol \"" + undef + "\" used in expression"; at = i; }
+        return (u32)v;
+    }
+};
+
+unsigned line_at(const std::string &s, size_t pos)
+{
+    unsigned n = 1;
+    for (size_t k = 0; k < pos && k < s.size(); k++) if (s[k] == '\n') n++;
+    return n;
+}
+
+/*  An assignment's name, read from `at`: the identifier, and then whether `=` follows it (1), an
+ *  operator-assignment that TI's linker does not read (2, `op` set to it), or neither (0). */
+int assignment_at(const std::string &s, size_t at, std::string &name, std::string &op)
+{
+    size_t i = at;
+    if (i >= s.size() || !(id_start(s[i]) || s[i] == '$')) return 0;
+    while (i < s.size() && (id_char(s[i]) || s[i] == '$' || s[i] == '.')) i++;
+    name = s.substr(at, i - at);
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) i++;
+    if (i < s.size() && s[i] == '=' && (i + 1 >= s.size() || s[i + 1] != '=')) return 1;
+    static const char *const ops[] = { "<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", 0 };
+    for (int k = 0; ops[k]; k++)
+        if (s.compare(i, strlen(ops[k]), ops[k]) == 0) { op = ops[k]; return 2; }
+    return 0;
+}
+
 /*  The body of a `{ ... }` input-section list, the opening brace already taken. Every
  *  `*(name)` - and a bare `name` - is recorded in the order it appears, because that order
  *  is the order lnk6x lays the parts down in. Anything else inside is stepped over. */
-void input_list(Lex &lx, SecSpec &sp)
+bool input_list(Lex &lx, SecSpec &sp, Cmd &cmd, const std::string &path, std::string &err)
 {
     int depth = 1;
     std::string prev;
+    /*  2026-12-18: `sym = .;` - where in the list it stands, by how many inputs come before it. */
+    std::vector<std::pair<size_t, size_t> > dots;          /* (index in cmd.assigns, inputs before it) */
     while (depth) {
+        lx.skip();
+        const size_t start = lx.i;
+        std::string name, op;
+        const int asg = depth == 1 ? assignment_at(lx.s, start, name, op) : 0;
+        if (asg == 2) {
+            err = path + "(" + std::to_string(line_at(lx.s, start)) + "): lnk6x does not read \"" + op +
+                  "\" in an output section (" + sp.name + ") - write the value out";
+            return false;
+        }
+        if (asg == 1) {
+            lx.i = lx.s.find('=', start) + 1;
+            lx.skip();
+            Cmd::Assign a;
+            a.name = name; a.sec = sp.name; a.value = 0; a.where = -1; a.line = line_at(lx.s, start);
+            size_t j = lx.i;
+            if (j < lx.s.size() && lx.s[j] == '.' && (j + 1 >= lx.s.size() || !id_char(lx.s[j + 1]))) {
+                lx.i = j + 1;
+                lx.skip();
+                if (lx.i < lx.s.size() && lx.s[lx.i] == ';') lx.i++;
+                else {
+                    err = path + "(" + std::to_string(line_at(lx.s, lx.i)) + "): lnk6x reads `" + name +
+                          " = .;` and nothing else after the `.` in an output section (" + sp.name + ")";
+                    return false;
+                }
+                dots.push_back(std::make_pair(cmd.assigns.size(), sp.inputs.size()));
+            } else {
+                std::map<std::string, u32> known;
+                for (size_t k = 0; k < cmd.assigns.size(); k++)
+                    if (cmd.assigns[k].where < 0) known[cmd.assigns[k].name] = cmd.assigns[k].value;
+                AsgExpr x(lx.s, lx.i, known);
+                a.value = x.statement();
+                if (!x.bad.empty()) { err = path + "(" + std::to_string(line_at(lx.s, x.at)) + "): " + x.bad; return false; }
+                lx.i = x.i;
+                a.sec.clear();
+            }
+            cmd.assigns.push_back(a);
+            prev.clear();
+            continue;
+        }
         std::string k = lx.next();
         if (k.empty()) break;
+        if (k == "." || k.compare(0, 2, ".=") == 0 || k.compare(0, 2, ".+") == 0) {
+            err = path + "(" + std::to_string(line_at(lx.s, start)) + "): lnk6x does not move `.` in an output section (" +
+                  sp.name + ") yet";
+            return false;
+        }
         if (k == "{") { depth++; prev.clear(); continue; }
         if (k == "}") { depth--; prev.clear(); continue; }
         if (k == "(") {
@@ -518,6 +720,19 @@ void input_list(Lex &lx, SecSpec &sp)
         }
         prev = k;
     }
+    /*  A `sym = .` before every input is the section's start and one after them all its end;
+     *  between two inputs it would want the address the layout gave the part after it. */
+    for (size_t d = 0; d < dots.size(); d++) {
+        Cmd::Assign &a = cmd.assigns[dots[d].first];
+        if (dots[d].second == 0) a.where = 0;
+        else if (dots[d].second == sp.inputs.size()) a.where = 1;
+        else {
+            err = path + "(" + std::to_string(a.line) + "): " + a.name + " = . stands between two inputs of " + sp.name +
+                  ", and lnk6x places such a symbol only before or after them all yet";
+            return false;
+        }
+    }
+    return true;
 }
 
 } /* namespace */
@@ -595,6 +810,37 @@ bool Cmd::parse(const std::string &path, std::string &err)
             t = lx.next();
         }
 
+        /*  2026-12-18: `sym = expr;`, a symbol the file defines (`sym = 0x34A34F12;//Hello`). It was a line
+         *  "not read", and the symbol was never defined. TI's linker refuses `sym += n` here. */
+        if (t != "MEMORY" && t != "SECTIONS") {
+            const size_t start = lx.i - t.size();
+            std::string an, aop;
+            const int asg = assignment_at(lx.s, start, an, aop);
+            if (asg == 2) {
+                err = path + "(" + std::to_string(line_at(lx.s, start)) + "): expecting filename, option, MEMORY, or SECTIONS instead of \"" + aop + "\"";
+                return false;
+            }
+            if (asg == 1) {
+                std::map<std::string, u32> known;
+                for (size_t k = 0; k < assigns.size(); k++)
+                    if (assigns[k].where < 0) known[assigns[k].name] = assigns[k].value;
+                AsgExpr x(lx.s, lx.s.find('=', start) + 1, known);
+                Assign a;
+                a.name = an; a.value = x.statement(); a.where = -1; a.line = line_at(lx.s, start);
+                if (!x.bad.empty()) { err = path + "(" + std::to_string(line_at(lx.s, x.at)) + "): " + x.bad; return false; }
+                lx.i = x.i;
+                bool again = false;
+                for (size_t k = 0; k < assigns.size(); k++)
+                    if (assigns[k].name == an) {
+                        if (assigns[k].where < 0)
+                            fprintf(stderr, "lnk6x: warning: %s(%u): absolute symbol \"%s\" being redefined\n", path.c_str(), a.line, an.c_str());
+                        assigns[k] = a; again = true;
+                    }
+                if (!again) assigns.push_back(a);
+                continue;
+            }
+        }
+
         /*  The single-dash spellings, which TI's own command files use: `-heap 0x1000`,
          *  `-stack 0x800`, `-e sym`, and `-c`/`-cr` for the model. */
         if (t == "-heap" || t == "-stack") {
@@ -634,7 +880,18 @@ bool Cmd::parse(const std::string &path, std::string &err)
                 Range r; r.name = name; r.origin = r.length = r.used = 0;
                 /*  `NAME (RWX) : origin = ...`. The attributes and the colon are both optional
                  *  to lnk6x: TI's own C6747.cmd writes `DSPL2ROM o = 0x00700000 l = ...`. */
-                if (lx.peek() == "(") { while (!lx.peek().empty() && lx.next() != ")") {} }
+                if (lx.peek() == "(") {
+                    std::string a;
+                    lx.next();
+                    while (!lx.peek().empty() && lx.peek() != ")") a += lx.next();
+                    if (lx.peek() == ")") lx.next();
+                    r.attr = "    ";
+                    for (size_t k = 0; k < a.size(); k++) {
+                        const char ch = (char)toupper((unsigned char)a[k]);
+                        const char *at = strchr("RWIX", ch);
+                        if (at && ch) r.attr[(size_t)(at - "RWIX")] = ch;
+                    }
+                }
                 if (lx.peek() == ":") lx.next();
                 /*  1.6: a value is a constant expression, as TI's linker reads it - `(BASE +
                  *  0x100000)` once the preprocessor has put BASE's value in. Before, the first
@@ -688,6 +945,17 @@ bool Cmd::parse(const std::string &path, std::string &err)
                 std::string name = lx.next();
                 if (name == "}") { closed = true; break; }
                 if (name.empty()) break;
+                /*  2026-12-18: `sym = expr;` between output sections. TI's linker (8.2.2 and 7.4.4) refuses it
+                 *  there, and so does this - it was read as an output section named sym. */
+                {
+                    std::string an, aop;
+                    if (assignment_at(lx.s, lx.i - name.size(), an, aop)) {
+                        lx.skip();
+                        err = path + "(" + std::to_string(line_at(lx.s, lx.i)) +
+                              "): expecting output section, GROUP, or UNION instead of \"" + (aop.empty() ? std::string("=") : aop) + "\"";
+                        return false;
+                    }
+                }
                 SecSpec sp;
                 sp.name = name;
                 sp.align = 0; sp.has_align = false;
@@ -695,6 +963,9 @@ bool Cmd::parse(const std::string &path, std::string &err)
                 std::string t2 = lx.next();
                 if (t2 == ">") {                       /* .name > RANGE */
                     sp.load = lx.next();
+                    /*  2026-12-18: `.text > L2 { s0 = .; *(.text) s1 = .; }`, which TI's linker reads.
+                     *  Its braces were read as more output sections. */
+                    if (lx.peek() == "{") { lx.next(); if (!input_list(lx, sp, *this, path, err)) return false; }
                 } else if (t2 == ":") {                /* .name : load = R, run = R, align = n */
                     for (;;) {
                         std::string k = lx.peek();
@@ -704,7 +975,7 @@ bool Cmd::parse(const std::string &path, std::string &err)
                          *  through to the break below, leaving the braces for the outer loop
                          *  to read as section names and this entry with no range at all - the
                          *  review's N6, which stopped q09-subsect-named. */
-                        if (k == "{") { lx.next(); input_list(lx, sp); continue; }
+                        if (k == "{") { lx.next(); if (!input_list(lx, sp, *this, path, err)) return false; continue; }
                         if (k == "load" || k == "LOAD") {
                             lx.next(); if (lx.peek() == "=" || lx.peek() == ">") lx.next();
                             sp.load = lx.next(); continue;
@@ -730,7 +1001,7 @@ bool Cmd::parse(const std::string &path, std::string &err)
                         break;
                     }
                 } else if (t2 == "{") {
-                    input_list(lx, sp);
+                    if (!input_list(lx, sp, *this, path, err)) return false;
                     if (lx.peek() == ">") { lx.next(); sp.load = lx.next(); }
                 }
                 secs.push_back(sp);

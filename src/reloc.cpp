@@ -161,7 +161,7 @@ bool pcr_s21_reaches(u32 P, u32 V)
  *  (00000010 with the PCR_S21 field), `NOP 5` (00008000), six zero words - q20's to a callee
  *  0x20 on, q27-reach-fwd-out's to two 0x3FFFFC and 0x3FFFC0 on, the last words of reach from
  *  their own fetch packets. Same 32 bytes either way, so which it is never moves anything. */
-void tramp_code(u8 *p, u32 V, u32 P)
+void tramp_code(u8 *p, u32 V, u32 P, bool shortForm)
 {
     static const u32 lng[8] = { 0x053c54f7u, 0x0500002au, 0x0500006au, 0x00280362u,
                                 0x053c52e6u, 0x00006000u, 0x00000000u, 0x00000000u };
@@ -169,6 +169,15 @@ void tramp_code(u8 *p, u32 V, u32 P)
     bool near = P && pcr_s21_reaches(P, V) && !((V - (P & ~0x1Fu)) & 3);
     for (int i = 0; i < 8; i++) wr32(p + 4 * i, near ? sht[i] : lng[i]);
     if (near) { field(p, (V - (P & ~0x1Fu)) >> 2, 7, 21); return; }
+    /*  lnk6x 8.2.2 and 7.4.4 call a function through B31, which the C6000 ABI leaves to the callee to
+     *  clobber, and so need no save of B10 (m3-place: MVK.S2 0x8a80,B31; MVKH.S2 0xc0000000,B31; B.S2 B31) */
+    if (shortForm) {
+        static const u32 b31[4] = { 0x0f80002au, 0x0f80006au, 0x007c0362u, 0x00008000u };
+        for (int i = 0; i < 8; i++) wr32(p + 4 * i, i < 4 ? b31[i] : 0u);
+        field(p, V & 0xFFFFu, 7, 16);
+        field(p + 4, (V >> 16) & 0xFFFFu, 7, 16);
+        return;
+    }
     field(p + 4, V & 0xFFFFu, 7, 16);
     field(p + 8, (V >> 16) & 0xFFFFu, 7, 16);
 }

@@ -8,7 +8,8 @@
     - the link succeeds and the program prints "align 42 22 8 8 10 6 4";
     - every code section of the object lies in the image on its own sh_addralign, read from the object
       (32 and 128), and its bytes there are the object's;
-    - the map counts as many R_C6000_ALIGN, R_C6000_FPHEAD and R_C6000_NOCMP as the object has.
+    - the map counts as many R_C6000_ALIGN, R_C6000_FPHEAD and R_C6000_NOCMP as the object has - the map's
+      relocation listing, which --map_relocations asks for (2026-12-18: the map is TI's layout, which has none).
   The object itself is checked first, so a rebuilt one cannot lose a case in silence: it must have all three
   markers, an ALIGN whose offset is its section's size, and two code sections aligned above 32.
   lnk6x 1.10 refused every one of the three: "relocation type 253 is not handled".
@@ -64,7 +65,7 @@ try {
         if (-not ($marks | Where-Object { $_.type -eq 253 -and $_.offset -eq $obj.secs[$_.secidx].size })) { $why += 'the object has no R_C6000_ALIGN at the end of its section' }
         if (@($code | Where-Object { $_.align -gt 32 }).Count -lt 2) { $why += 'the object has not two code sections aligned above 32' }
 
-        $r = Invoke-Tool 'lnk6x' @('-mv6740', '--abi=eabi', '-i', $lib, 'ti-link.cmd', 'main.obj', $o.FullName, '-l', 'rts6x.lib', '--map', '-m', "$n.map", '-o', "$n.out")
+        $r = Invoke-Tool 'lnk6x' @('-mv6740', '--abi=eabi', '-i', $lib, 'ti-link.cmd', 'main.obj', $o.FullName, '-l', 'rts6x.lib', '--map_relocations', '-m', "$n.map", '-o', "$n.out")
         if ($r.code -ne 0) { $why += "lnk6x $($r.code): $($r.text)" }
         else {
             $run = Invoke-Tool 'sim6747' @('--run', "$n.out")

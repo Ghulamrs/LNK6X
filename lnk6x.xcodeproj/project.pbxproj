@@ -13,6 +13,7 @@
 		CCFFF50A51F72DF7DBE5EC72 /* src/image.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1DDA37ADA0230E769191D92 /* src/image.cpp */; };
 		D65FD3A033469E7A4B062F75 /* src/link.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7E578DDB7DD3CE97F28BB0FA /* src/link.cpp */; };
 		6C7C9D55A24985AC5109AFEA /* src/main.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 849135D83D1048E6566E2913 /* src/main.cpp */; };
+		6C7C9D55A24985AC5109AFEB /* src/map.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 849135D83D1048E6566E2914 /* src/map.cpp */; };
 		8942550244FA4ADC5507BEC4 /* src/reloc.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 43918D244A49BC80A08F1F67 /* src/reloc.cpp */; };
 /* End PBXBuildFile section */
 
@@ -23,6 +24,7 @@
 		B1DDA37ADA0230E769191D92 /* src/image.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/image.cpp; sourceTree = "<group>"; };
 		7E578DDB7DD3CE97F28BB0FA /* src/link.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/link.cpp; sourceTree = "<group>"; };
 		849135D83D1048E6566E2913 /* src/main.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/main.cpp; sourceTree = "<group>"; };
+		849135D83D1048E6566E2914 /* src/map.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/map.cpp; sourceTree = "<group>"; };
 		43918D244A49BC80A08F1F67 /* src/reloc.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = src/reloc.cpp; sourceTree = "<group>"; };
 		A94DCE749F160013BC191A06 /* src/lnk.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = src/lnk.h; sourceTree = "<group>"; };
 		A733BF72187A73EC1DC8F617 /* lnk6x.exe */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = lnk6x.exe; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -56,6 +58,7 @@
 				B1DDA37ADA0230E769191D92 /* src/image.cpp */,
 				7E578DDB7DD3CE97F28BB0FA /* src/link.cpp */,
 				849135D83D1048E6566E2913 /* src/main.cpp */,
+				849135D83D1048E6566E2914 /* src/map.cpp */,
 				43918D244A49BC80A08F1F67 /* src/reloc.cpp */,
 				A94DCE749F160013BC191A06 /* src/lnk.h */,
 			);
@@ -145,6 +148,7 @@
 				CCFFF50A51F72DF7DBE5EC72 /* src/image.cpp in Sources */,
 				D65FD3A033469E7A4B062F75 /* src/link.cpp in Sources */,
 				6C7C9D55A24985AC5109AFEA /* src/main.cpp in Sources */,
+				6C7C9D55A24985AC5109AFEB /* src/map.cpp in Sources */,
 				8942550244FA4ADC5507BEC4 /* src/reloc.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

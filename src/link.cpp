@@ -172,6 +172,7 @@ bool Link::read_inputs()
         if (b.size() >= 8 && memcmp(&b[0], "!<arch>\n", 8) == 0) {
             Archive a;
             if (!a.load(path, err)) return false;
+            a.shown = library_shown(opt, opt.inputs[i]);
             if (!a.coff_member.empty()) { err = path + coff_advice + " (its first member, " + a.coff_member + ", is COFF)"; return false; }
             libs.push_back(a);
             continue;
@@ -179,6 +180,7 @@ bool Link::read_inputs()
         if (is_ti_coff(b.empty() ? (const u8 *)"" : &b[0], b.size())) { err = path + coff_advice; return false; }
         Module m;
         if (!elf_read(b.empty() ? (const u8 *)"" : &b[0], b.size(), basename_of(path), m, err)) return false;
+        { size_t s = path.find_last_of("/\\"); if (s != std::string::npos) m.dir = path.substr(0, s); }
         mods.push_back(m);
     }
     cmdMods = mods.size();
@@ -228,6 +230,7 @@ bool Link::read_inputs()
                 if (!wanted) continue;
                 Module md;
                 if (!ar.member(m->first, md, err)) return false;
+                md.lib = ar.shown;
                 ar.taken.insert(m->first);
                 mods.push_back(md);
                 if (!take_module((int)mods.size() - 1)) return false;
@@ -286,6 +289,18 @@ void Link::add_linker_symbols()
         for (size_t si = 0; si < mods[mi].secs.size() && !init_array; si++)
             if (base_section(mods[mi].secs[si].name) == ".init_array" && mods[mi].secs[si].size) init_array = true;
     if (!init_array) wanted["__TI_INITARRAY_Base"] = wanted["__TI_INITARRAY_Limit"] = false;
+    /*  **The .cinit table's four names are defined by the model, not by who asks**: under --rom_model
+     *  lnk6x defines them whether or not anything names them (q05's map), and under --ram_model it
+     *  defines none of them, leaving the runtime's weak references undefined (q30-initarray-ram's map:
+     *  UNDEFED) - which a relocation reads as 0, as it read the 0 LNK6x gave them before. */
+    {
+        static const char *const ct[] = { "__TI_CINIT_Base", "__TI_CINIT_Limit", "__TI_Handler_Table_Base", "__TI_Handler_Table_Limit", 0 };
+        for (int i = 0; ct[i]; i++) wanted[ct[i]] = opt.rom_model;
+    }
+    /*  __TI_STACK_SIZE wherever there is a stack - an input .stack (boot.obj's) - asked for or not (q07). */
+    for (size_t mi = 0; mi < mods.size(); mi++)
+        for (size_t si = 0; si < mods[mi].secs.size(); si++)
+            if (base_section(mods[mi].secs[si].name) == ".stack") wanted["__TI_STACK_SIZE"] = true;
 
     /*  COMMON: a symbol with no section and a size, which is what `st_shndx` 0xFFF2 means.
      *  The runtime has four - parmbuf, __TI_tmpnams, _ZSt16__dummy_typeinfo, __dso_handle -
@@ -293,6 +308,7 @@ void Link::add_linker_symbols()
      *  alignment is the symbol's value, and they are allocated together in .bss (N7). Where
      *  lnk6x puts that run inside .bss is not something the bed shows. */
     std::map<std::string, std::pair<u32, u32> > common;      /* name -> size, alignment */
+    std::map<std::string, bool> common_near;                 /* the C6000's small COMMON: near data, .bss */
     for (size_t mi = 0; mi < mods.size(); mi++)
         for (size_t k = 0; k < mods[mi].syms.size(); k++) {
             const Sym &y = mods[mi].syms[k];
@@ -307,9 +323,10 @@ void Link::add_linker_symbols()
             if (d != defined.end() &&
                 !is_common(mods[d->second.first].syms[d->second.second].shndx))
                 continue;
+            if (!common_owner.count(y.name)) common_owner[y.name] = (int)mi;
             std::map<std::string, std::pair<u32, u32> >::iterator it = common.find(y.name);
             u32 al = common_align(y.shndx, y.value);
-            if (it == common.end()) common[y.name] = std::make_pair(y.size, al);
+            if (it == common.end()) { common[y.name] = std::make_pair(y.size, al); common_near[y.name] = (y.shndx != SHN_COMMON); }
             else {
                 if (y.size > it->second.first)  it->second.first = y.size;
                 if (al > it->second.second) it->second.second = al;
@@ -327,23 +344,17 @@ void Link::add_linker_symbols()
         null_sec.live = false; null_sec.dropped = false;
         null_sec.out = -1; null_sec.addr = 0; null_sec.load = 0;
         m.secs.push_back(null_sec);
+        /*  **Each COMMON name is a section of its own** - lnk6x's `(.common:name)` in its map - in .far,
+         *  or in .bss for the C6000's small COMMON: laid among that section's other contributions by
+         *  size like any of them (m1-plain: __TI_tmpnams 0x140, big 0x100, zeroed 0x40, the object's
+         *  .far:buf 0x20, parmbuf 8), and kept only where something refers to it - typeinfo_.obj's
+         *  _ZSt16__dummy_typeinfo is in no image of lnk6x's. They were one .bss of them all. */
         InSec bss;
         bss.name = ".bss"; bss.type = SHT_NOBITS; bss.flags = SHF_ALLOC | SHF_WRITE;
         bss.size = 0; bss.align = 1; bss.entsize = 0; bss.module = -1; bss.index = 1;
         bss.live = false; bss.dropped = false;
         bss.out = -1; bss.addr = 0; bss.load = 0;
-        for (std::map<std::string, std::pair<u32, u32> >::iterator it = common.begin();
-             it != common.end(); ++it) {
-            u32 al = it->second.second;
-            if (al > bss.align) bss.align = al;
-            bss.size = align_up(bss.size, al);
-            Sym y;
-            y.name = it->first; y.value = bss.size; y.size = it->second.first;
-            y.info = (u8)((STB_GLOBAL << 4) | STT_OBJECT); y.other = 2; y.shndx = 1;
-            m.syms.push_back(y);
-            bss.size += it->second.first;
-        }
-        m.secs.push_back(bss);
+        m.secs.push_back(bss);                   /* index 1, empty: .args keeps index 2 */
         /*  --args=N: lnk6x lays a PROGBITS .args of N zero bytes, writable, aligned 4, with
          *  __c_args__ at its start for the loader to fill (iop.map, 7.4.4); without the option
          *  __c_args__ stays the absolute -1 args_main.c reads as "no arguments". */
@@ -356,6 +367,17 @@ void Link::add_linker_symbols()
             y.info = (u8)((STB_GLOBAL << 4) | STT_NOTYPE); y.other = 2; y.shndx = 2;
             m.syms.push_back(y);
             m.secs.push_back(args);
+        }
+        for (std::map<std::string, std::pair<u32, u32> >::iterator it = common.begin(); it != common.end(); ++it) {
+            InSec cs = bss;
+            cs.name = std::string(common_near[it->first] ? ".bss" : ".far") + ":.common:" + it->first;
+            cs.size = it->second.first; cs.align = it->second.second ? it->second.second : 1;
+            cs.index = (int)m.secs.size();
+            Sym y;
+            y.name = it->first; y.value = 0; y.size = it->second.first;
+            y.info = (u8)((STB_GLOBAL << 4) | STT_OBJECT); y.other = 2; y.shndx = (u16)cs.index;
+            m.syms.push_back(y);
+            m.secs.push_back(cs);
         }
     }
     for (int i = 0; always[i]; i++) {
@@ -377,6 +399,21 @@ void Link::add_linker_symbols()
         y.info = (u8)((STB_GLOBAL << 4) | STT_NOTYPE);
         y.other = 2;
         y.shndx = SHN_ABS;              /* an address while it is resolved; see lnk_out */
+        y.lnk_out = -1;
+        m.syms.push_back(y);
+    }
+    /*  2026-12-18: the command file's `sym = expr;` and `sym = .;`. Each wins over an object's own
+     *  definition of the name, as TI's linker has it (main = 0x100 in a command file is main, and
+     *  8.2.2 says nothing; 7.4.4 warns). */
+    for (size_t k = 0; k < cmd.assigns.size(); k++) {
+        const Cmd::Assign &as = cmd.assigns[k];
+        bool mine = false;
+        for (size_t j = 0; j < m.syms.size() && !mine; j++) if (m.syms[j].name == as.name) { m.syms[j].value = as.value; mine = true; }
+        if (mine) continue;
+        defined.erase(as.name);
+        Sym y;
+        y.name = as.name; y.value = as.value;
+        y.info = (u8)((STB_GLOBAL << 4) | STT_NOTYPE); y.other = 2; y.shndx = SHN_ABS;
         y.lnk_out = -1;
         m.syms.push_back(y);
     }
@@ -402,6 +439,19 @@ void Link::set_linker_symbols()
     Module &m = mods[lnk_mod];
     for (size_t k = 0; k < m.syms.size(); k++) {
         Sym &y = m.syms[k];
+        /*  2026-12-18: a name the command file assigned. An absolute keeps its value; `sym = .;` is the
+         *  start or the end of its output section, written against it. */
+        {
+            const Cmd::Assign *as = 0;
+            for (size_t j = 0; j < cmd.assigns.size(); j++) if (cmd.assigns[j].name == y.name) as = &cmd.assigns[j];
+            if (as) {
+                if (as->where >= 0) {
+                    int oi = out_index(as->sec);
+                    if (oi >= 0) { y.value = outs[oi].addr + (as->where ? outs[oi].size : 0); y.lnk_out = oi; }
+                }
+                continue;
+            }
+        }
         if (y.name == "__TI_STACK_SIZE")  { y.value = cmd.stack_size; continue; }
         if (y.name == "__TI_SYSMEM_SIZE") { y.value = cmd.heap_size;  continue; }
         if (y.name == "__TI_STATIC_BASE") {
@@ -479,7 +529,10 @@ bool Link::eliminate()
     for (size_t mi = 0; mi < mods.size(); mi++)
         for (size_t si = 0; si < mods[mi].secs.size(); si++) {
             InSec &x = mods[mi].secs[si];
-            if (x.live || x.dropped || x.name != ".init_array") continue;
+            /*  and .stack and .sysmem: lnk6x keeps every input of those two, and the names in them -
+             *  boot.obj's `_stack` is in its map though nothing refers to it (q07) */
+            const std::string bx = base_section(x.name);
+            if (x.live || x.dropped || (x.name != ".init_array" && bx != ".stack" && bx != ".sysmem")) continue;
             x.live = true;
             work.push_back(std::make_pair((int)mi, (int)si));
         }
@@ -611,6 +664,7 @@ bool Link::pull_symbol(const std::string &name)
         if (ar.taken.count(*hit)) return true;
         Module m;
         if (!ar.member(*hit, m, err)) return false;
+        m.lib = ar.shown;
         ar.taken.insert(*hit);
         mods.push_back(m);
         return take_module((int)mods.size() - 1);
@@ -919,8 +973,12 @@ struct BiggerPart {
     BiggerPart(const std::vector<InSec *> &a, const std::vector<Module> &m) : all(a), mods(m) {}
     bool operator()(int x, int y) const {
         if (all[x]->size != all[y]->size) return all[x]->size > all[y]->size;
-        return NameKey(all[x]->name, mods[all[x]->module].name) <
-               NameKey(all[y]->name, mods[all[y]->module].name);
+        const NameKey kx(all[x]->name, mods[all[x]->module].name), ky(all[y]->name, mods[all[y]->module].name);
+        /*  and between an object of the command line and a library's member with one name, the object
+         *  first: m3-place.obj's 4-byte `.const:.string` before exception_.obj's (lnk6x 8.2.2) */
+        if (kx.key == ky.key && mods[all[x]->module].lib.empty() != mods[all[y]->module].lib.empty())
+            return mods[all[x]->module].lib.empty();
+        return kx < ky;
     }
 };
 } // namespace
@@ -997,6 +1055,27 @@ bool Link::allocate()
      *  sections differently, and lnk6x lays them out identically both times. */
     std::stable_sort(rest.begin(), rest.end(), BiggerOut(outs));
     for (size_t i = 0; i < rest.size(); i++) order.push_back(rest[i].second);
+    /*  **A section loaded in one range and run from another is given its load place first**: lnk6x
+     *  lays every such load image at the head of its range, by size, before anything is laid there
+     *  to run (m3-place: .fast 0x60 at FLASH's origin, .fastdata 4 after it, and only then .lut and
+     *  .cinit, which run there) - and its run place in the ordinary order below. */
+    for (size_t i = 0; i < outs.size(); i++) outs[i].loadaddr = 0;
+    for (size_t k = 0; k < rest.size(); k++) {
+        OutSec &o = outs[rest[k].second];
+        if (o.load.empty() || o.run.empty() || o.load == o.run) continue;
+        Range *lr = cmd.range(o.load);
+        if (!lr) continue;
+        u32 want = 0, al = o.align ? o.align : 1;
+        for (size_t p = 0; p < o.parts.size(); p++) {
+            InSec *c = all[o.parts[p]];
+            want = align_up(want, c->align) + c->size;
+            if (c->align > al) al = c->align;
+        }
+        if (!want) continue;
+        const u32 at = align_up(lr->origin + lr->used, al > 8 ? al : 8);
+        o.loadaddr = at;
+        lr->used = at + want - lr->origin;
+    }
     /*  The sections the file never names go by size among themselves as well: q20's .mycode
      *  (0x20) is laid before its .myconst (4), though the object has .myconst first. */
     {
@@ -1200,8 +1279,31 @@ bool Link::allocate()
         return false;
     }
 
+    /*  **The static base is the start of the near data**: the lowest of .bss, .neardata, .rodata and
+     *  .data where any live section addresses data from it (an SBR relocation) - m1-plain's
+     *  .neardata, m4-asg's .data, with no .bss in either - and else .bss, or 0 where there is none:
+     *  the hand-written probes have .data and .neardata, no DP access and lnk6x's 0 (q04, q19). */
     int sb = out_index(".bss");
     static_base = (sb >= 0) ? outs[sb].addr : 0;
+    {
+        bool sbr = false;
+        for (size_t i = 0; i < all.size() && !sbr; i++) {
+            const InSec *c = all[i];
+            if (c->out < 0) continue;
+            for (size_t r = 0; r < c->relocs.size() && !sbr; r++)
+                sbr = c->relocs[r].type >= R_C6000_SBR_U15_B && c->relocs[r].type <= R_C6000_SBR_GOT_H16_W;
+        }
+        if (sbr) {
+            static const char *const nearSecs[] = { ".bss", ".neardata", ".rodata", ".data", 0 };
+            bool any = false;
+            for (int k = 0; nearSecs[k]; k++) {
+                const int oi = out_index(nearSecs[k]);
+                if (oi < 0 || !outs[oi].size) continue;
+                if (!any || outs[oi].addr < static_base) static_base = outs[oi].addr;
+                any = true;
+            }
+        }
+    }
     set_linker_symbols();
 
     std::map<std::string, std::pair<int, int> >::iterator e = defined.find(opt.entry);
@@ -1236,6 +1338,8 @@ struct ExidxEntry {
     i32  fadd, tadd;
     bool alone;       /* the only entry of its section - the ones lnk6x folds */
     u32  unit, seq;   /* its section's code address, and its place in that section */
+    int  src = -1;    /* index into `all` of the input index section it came from, or -1 */
+    const InSec *code = 0;   /* the code a linker-made cantunwind entry covers */
     bool operator<(const ExidxEntry &o) const { return unit != o.unit ? unit < o.unit : seq < o.seq; }
 };
 } // namespace
@@ -1266,7 +1370,7 @@ bool Link::compose_exidx(OutSec &o)
             e.fn = 0; e.prel = false; e.target = 0; e.word = rd32(&c->data[at + 4]);
             e.fmod = e.tmod = -1; e.fsym = e.tsym = 0; e.fadd = e.tadd = 0;
             e.alone = (c->data.size() == 8);
-            e.unit = unit; e.seq = (u32)(at / 8);
+            e.unit = unit; e.seq = (u32)(at / 8); e.src = exidx_input[k];
             bool has_fn = false;
             for (size_t r = 0; r < c->relocs.size(); r++) {
                 const Rel &rl = c->relocs[r];
@@ -1301,7 +1405,7 @@ bool Link::compose_exidx(OutSec &o)
             ExidxEntry e;
             e.fn = code[k]->addr; e.prel = false; e.target = 0; e.word = EXIDX_CANTUNWIND; e.alone = true;
             e.fmod = e.tmod = -1; e.fsym = e.tsym = 0; e.fadd = e.tadd = 0;
-            e.unit = e.fn; e.seq = 0;
+            e.unit = e.fn; e.seq = 0; e.code = code[k];
             entries.push_back(e);
         }
         was = has;
@@ -1313,9 +1417,14 @@ bool Link::compose_exidx(OutSec &o)
      *  all of a file's functions, and lnk6x keeps `main`'s entry behind `fib`'s identical
      *  one where it folds tdeh_cpp_abi.obj's one-entry sections into each other. */
     std::vector<ExidxEntry> kept;
+    exidx_lines.clear();
     for (size_t k = 0; k < entries.size(); k++) {
         const ExidxEntry &e = entries[k];
         if (!kept.empty() && e.alone && !e.prel && !kept.back().prel && e.word == kept.back().word) continue;
+        const u32 off = 8 * (u32)kept.size();
+        if (e.src >= 0 && !exidx_lines.empty() && exidx_lines.back().in == e.src && exidx_lines.back().off + exidx_lines.back().size == off)
+            exidx_lines.back().size += 8;
+        else { ExidxLine ln; ln.in = e.src; ln.code = e.code; ln.off = off; ln.size = 8; exidx_lines.push_back(ln); }
         kept.push_back(e);
     }
 
@@ -1437,6 +1546,46 @@ bool Link::wants_tramp(const InSec *c, u32 P, u32 V, int tm, int ts) const
  *  asks. **Made in descending order of each callee's lowest call** and **named by that call's
  *  symbol**: q28's faraway2 (called at 0x4) goes before faraway (0x0 and 0x8), and q23's
  *  shared one is $Tramp$S$$faralias, the name only its call at 0x0 used. */
+/*  **Whether the calling object is compiled C**, which is what decides the trampoline's form: lnk6x
+ *  sends a compiled caller's far call through B31, which the ABI leaves free across a call (m3-place,
+ *  8.2.2 and 7.4.4), and a hand-written one through B10, saved and restored around it (q15-q28). What
+ *  tells the two apart in the object is its build attributes: cl6x writes Tag_ABI_wchar_t (6) for a C
+ *  or C++ file and never for assembly. */
+static bool compiled_caller(const Module &m)
+{
+    for (size_t si = 0; si < m.secs.size(); si++) {
+        const InSec &c = m.secs[si];
+        if (c.type != SHT_C6000_ATTRIBUTES || c.data.size() < 6 || c.data[0] != 'A') continue;
+        size_t at = 1;
+        while (at + 4 <= c.data.size()) {
+            const u32 len = rd32(&c.data[at]);
+            if (len < 4 || at + len > c.data.size()) break;
+            const size_t end = at + len;
+            size_t v = at + 4;
+            std::string vendor;
+            while (v < end && c.data[v]) vendor += (char)c.data[v++];
+            v++;
+            if (vendor == "c6xabi") {
+                while (v + 5 <= end) {                  /* sub-subsections: tag, length, attributes */
+                    const u8 kind = c.data[v];
+                    const u32 sl = rd32(&c.data[v + 1]);
+                    if (sl < 5 || v + sl > end) break;
+                    for (size_t q = v + 5; kind == 1 && q < v + sl; ) {
+                        u32 tag = 0, sh = 0;
+                        do { tag |= (u32)(c.data[q] & 0x7F) << sh; sh += 7; } while (c.data[q++] & 0x80 && q < v + sl);
+                        if (tag == 6) return true;
+                        if (tag == 32 || tag == 67) { while (q < v + sl && c.data[q]) q++; q++; continue; }   /* strings */
+                        while (q < v + sl && (c.data[q++] & 0x80)) {}                                        /* the value */
+                    }
+                    v += sl;
+                }
+            }
+            at = end;
+        }
+    }
+    return false;
+}
+
 bool Link::trampolines(bool &added)
 {
     added = false;
@@ -1495,7 +1644,8 @@ bool Link::trampolines(bool &added)
         c->name = t.name; c->type = SHT_PROGBITS; c->flags = SHF_ALLOC | SHF_EXECINSTR;
         c->size = 32; c->align = 32; c->entsize = 0;
         c->data.assign(32, 0);
-        tramp_code(&c->data[0], f.V, 0);
+        t.shortForm = compiled_caller(mods[all[f.in]->module]);
+        tramp_code(&c->data[0], f.V, 0, t.shortForm);
         /*  In the module of the section it follows - q24's in q24-two-b.obj, whose .text is
          *  the last of .text, though q24-two-a.obj's call is the lower. */
         c->module = caller->module; c->index = -1;
@@ -1531,7 +1681,7 @@ bool Link::fix_up(bool check_range)
     retarget_tramps();
     for (size_t t = 0; t < tramps.size(); t++) {
         tramps[t].calls.clear();
-        tramp_code(&all[tramps[t].in]->data[0], tramps[t].target, all[tramps[t].in]->addr);
+        tramp_code(&all[tramps[t].in]->data[0], tramps[t].target, all[tramps[t].in]->addr, tramps[t].shortForm);
     }
     for (size_t i = 0; i < all.size(); i++) {
         InSec *c = all[i];
@@ -1681,7 +1831,7 @@ bool Link::compose_cinit()
     std::vector<u8> image;
     /*  What .cinit is made of before it is laid out: a load image, the handler table
      *  (out -1) or a zero-fill record. */
-    struct Piece { std::vector<u8> bytes; u32 align; int out; };
+    struct Piece { std::vector<u8> bytes; u32 align; int out; bool zero = false; };
     std::vector<Piece> pieces;
 
     /*  **An uninitialised .bss or .far is zeroed through .cinit too** - .cio, also
@@ -1709,6 +1859,7 @@ bool Link::compose_cinit()
         const OutSec &o = outs[oi];
         if (!(o.flags & SHF_ALLOC) || !(o.flags & SHF_WRITE) || o.size == 0) continue;
         if (o.name == ".cinit" || o.name == ".args" || o.name == ".init_array") continue;
+        if (!o.load.empty() && !o.run.empty() && o.load != o.run) continue;   /* copied by the program, not by .cinit */
         const bool zero = std::find(zero_outs.begin(), zero_outs.end(), (int)oi) != zero_outs.end();
         if (o.type == SHT_PROGBITS && cinit_handlers.empty()) {
             cinit_handlers.push_back("__TI_decompress_rle24");
@@ -1741,6 +1892,9 @@ bool Link::compose_cinit()
         /*  .args is the loader's to fill: 7.4.4 keeps it PROGBITS under --rom_model (iop.map), and
          *  .init_array is loaded as it is, the startup reading it before .cinit is copied (cbs). */
         if (o.name == ".cinit" || o.name == ".args" || o.name == ".init_array") continue;
+        /*  nor one the command file loads apart from where it runs: its load image is its own, in the
+         *  load range, and the program copies it (m3-place's .fastdata has no record in lnk6x's table) */
+        if (!o.load.empty() && !o.run.empty() && o.load != o.run) continue;
 
         /*  The section's bytes, laid out as they will be at run time. A hole between two
          *  contributions is zero, as it is in the image - and a zero section under 8.2.2 is
@@ -1756,7 +1910,7 @@ bool Link::compose_cinit()
 
         Piece pc;
         pc.out = (int)oi;
-        pc.align = 1;                             /* q18's second image begins at 0x49 */
+        pc.align = opt.cgt744 ? 4 : 1;            /* q18's second image begins at 0x49; 7.4.4 aligns each to 4 (m4-asg-744) */
         pc.bytes.push_back(rle_index);            /* the handler index, rle24 */
         rle24_encode(d, escape_for(d), pc.bytes);
         pieces.push_back(pc);
@@ -1783,6 +1937,7 @@ bool Link::compose_cinit()
         u32 sz = outs[zero_outs[z]].size;
         const u8 w[8] = { zero_index, 0, 0, 0, (u8)sz, (u8)(sz >> 8), (u8)(sz >> 16), (u8)(sz >> 24) };
         pc.bytes.assign(w, w + 8);
+        pc.zero = true;
         pieces.push_back(pc);
     }
 
@@ -1797,15 +1952,20 @@ bool Link::compose_cinit()
      *  The records follow the pieces' order, which is the table 7.4.4 writes. */
     std::stable_sort(pieces.begin(), pieces.end(),
                      [](const Piece &x, const Piece &y) { return x.bytes.size() > y.bytes.size(); });
+    cinit_pieces.clear();
     for (size_t k = 0; k < pieces.size(); k++) {
         while (image.size() % pieces[k].align) image.push_back(0);
-        if (pieces[k].out < 0) cinit_table_off = (u32)image.size();
+        CinitPiece cp; cp.off = (u32)image.size(); cp.size = (u32)pieces[k].bytes.size(); cp.rec = -1;
+        if (pieces[k].out < 0) { cinit_table_off = (u32)image.size(); cp.kind = 1; }
         else {
             CinitRec r;
             r.image = (u32)image.size();
             r.out = pieces[k].out;
+            r.size = (u32)pieces[k].bytes.size(); r.zero = pieces[k].zero;
+            cp.kind = 0; cp.rec = (int)cinit_recs.size();
             cinit_recs.push_back(r);
         }
+        cinit_pieces.push_back(cp);
         image.insert(image.end(), pieces[k].bytes.begin(), pieces[k].bytes.end());
     }
     /*  **The record table is 8-aligned by 8.2.2 and 4-aligned by 7.4.4**, and so is .cinit
@@ -1814,6 +1974,7 @@ bool Link::compose_cinit()
     const u32 cinit_align = opt.cgt744 ? 4 : 8;
     while (image.size() % cinit_align) image.push_back(0);
     cinit_recs_off = (u32)image.size();
+    { CinitPiece cp; cp.off = cinit_recs_off; cp.size = 8 * (u32)cinit_recs.size(); cp.kind = 2; cp.rec = -1; cinit_pieces.push_back(cp); }
     image.resize(image.size() + 8 * cinit_recs.size(), 0);
 
     /*  A contribution of the linker's own, so write_image copies it like any other. */

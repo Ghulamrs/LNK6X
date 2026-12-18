@@ -1,0 +1,6 @@
+; Maps lnk6x lists the output sections of in an order LNK6x does not reproduce yet (docs/map.md).
+; mapdiff.py lets one of these pass only when the two maps hold exactly the same lines, each
+; section block whole, in another order; a listed map that matches, or differs in any line, fails.
+q19-order-flat
+m2-eh
+m3-place

@@ -1,0 +1,7 @@
+; The map probes: name | command file | flags beyond the common ones | objects. mapdiff.py links
+; each with TI's lnk6x 8.2.2 and with lnk6x, and again as <name>-744 with 7.4.4 and --cgt=7.4.4.
+m1-plain|flat.cmd|--rom_model -l rts6740_elf_eh.lib|m1-plain
+m2-eh|flat.cmd|--rom_model -l rts6740_elf_eh.lib|m2-eh
+m3-place|m3-place.cmd|--rom_model -l rts6740_elf_eh.lib|m3-place
+m4-asg|flat.cmd|--rom_model -l rts6740_elf_eh.lib|m4-asg m4-main
+m5-comments|m5-comments.cmd|--rom_model -l rts6740_elf_eh.lib|m1-plain

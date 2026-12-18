@@ -59,6 +59,7 @@
     <ClCompile Include="src\image.cpp" />
     <ClCompile Include="src\link.cpp" />
     <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\map.cpp" />
     <ClCompile Include="src\reloc.cpp" />
   </ItemGroup>
   <!-- the static VC++ runtime, as c90 and shalimar have it: the program needs no VC++ redistributable -->

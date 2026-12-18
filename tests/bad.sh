@@ -48,6 +48,29 @@ one unterminated-memory "MEMORY block is not closed" -- "$OUT/unterminated.cmd" 
 one duplicate-definition "symbol redefined" -- "$CMD/flat.cmd" --ram_model -o "$OUT/x.out" \
     "$REF/q01-bare.obj" "$REF/q01-bare.obj"
 
+# `sym = expr;` in a command file, refused where TI's linker (8.2.2 and 7.4.4) refuses it and with
+# its words: no `;` (the next line's first token is then "operator expected"), `^`, a name nothing
+# assigned, `+=`, and an assignment between output sections.
+asg() {
+    name=$1; want=$2; line=$3
+    { printf '%s\n' '--stack_size=0x4000' "$line" 'MEMORY' '{' '    RAM : origin = 0xC0000000, length = 0x04000000' '}'
+      printf '%s\n' 'SECTIONS' '{' '    .text > RAM' '}'; } > "$OUT/asg-$name.cmd"
+    one "asg-$name" "$want" -- "$OUT/asg-$name.cmd" --ram_model -o "$OUT/x.out" "$REF/q01-bare.obj"
+}
+asg no-semicolon 'asg-no-semicolon.cmd(3): expecting "";"" instead of "MEMORY"' 'sym = 0x34A34F12//Hello'
+{ printf '%s\n' 'sym = 0x34A34F12//Hello' '-stack 0x800' 'MEMORY' '{' '    RAM : origin = 0xC0000000, length = 0x04000000' '}' \
+    'SECTIONS' '{' '    .text > RAM' '}'; } > "$OUT/asg-before-option.cmd"
+one asg-before-option 'asg-before-option.cmd(2): operator expected instead of "0x800"' -- \
+    "$OUT/asg-before-option.cmd" --ram_model -o "$OUT/x.out" "$REF/q01-bare.obj"
+asg caret 'illegal input character:  "^"' 'sym = 7 ^ 1;'
+asg undefined 'undefined symbol "undefsym" used in expression' 'sym = undefsym + 4;'
+asg plus-equals 'expecting filename, option, MEMORY, or SECTIONS instead of "+="' 'sym += 4;'
+asg dot-outside "'.' is the current address" 'sym = .;'
+{ printf '%s\n' 'MEMORY' '{' '    RAM : origin = 0xC0000000, length = 0x04000000' '}' 'SECTIONS' '{' \
+    '    .text > RAM' '    sym = 0x10;' '}'; } > "$OUT/asg-in-sections.cmd"
+one asg-in-sections 'asg-in-sections.cmd(8): expecting output section, GROUP, or UNION instead of "="' -- \
+    "$OUT/asg-in-sections.cmd" --ram_model -o "$OUT/x.out" "$REF/q01-bare.obj"
+
 # A library that is nowhere to be found is named, not silently skipped.
 one missing-library "cannot open" -- "$CMD/flat.cmd" --ram_model -o "$OUT/x.out" \
     "$REF/q01-bare.obj" -l no_such_library.lib

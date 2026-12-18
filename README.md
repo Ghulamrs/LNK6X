@@ -18,15 +18,19 @@ designed before its output has been read.
     src/reloc.cpp       the C6000 fixups
     src/image.cpp       the ELF32 executable, its segments and its symbol table
     src/main.cpp        the command line, in lnk6x's spelling
+    src/map.cpp         the .map file, line for line as lnk6x writes it
     tests/ref/          the objects, the images and the maps lnk6x made: the bed's input
     tests/run.sh        links every probe again and compares the image byte for byte
     tests/bad.sh        what the linker says when it will not make an image at all
+    tests/mapdiff.py    on the box: links the probes with lnk6x and with this linker and diffs the maps
+    tests/mapprobes/    the map probes: C, C++ with exceptions, run/load placement, .asg names
     tests/probes/       the probes: the smallest input that forces one linker decision each
     tests/cmd/          linker command files - TI's kind, not cmd.exe's
     tests/windows/      what has to run on the box (cl6x, lnk6x, ofd6x, dis6x, nm6x)
     tests/probes.sh     ships the probes to the box, runs them, brings the results back
     docs/elf-observed.md what lnk6x does, read off the bed
     docs/known.md       what this linker does differently, or not at all
+    docs/map.md         the map file: what matches lnk6x's, the bed, and what does not yet
 
 ## Building and testing
 

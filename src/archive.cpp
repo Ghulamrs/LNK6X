@@ -8,6 +8,7 @@
  *  index entries; q10.lib has two members and two names, and is the bed's probe for all of it.
  */
 #include "lnk.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -133,4 +134,25 @@ std::string find_library(const Options &o, const std::string &nm)
         if (f) { fclose(f); return t; }
     }
     return std::string();
+}
+
+std::string library_shown(const Options &o, const std::string &nm)
+{
+    if (nm.find_first_of("/\\") != std::string::npos ||
+        std::find(o.lnames.begin(), o.lnames.end(), nm) == o.lnames.end()) return nm;
+    for (size_t i = 0; i < o.libdirs.size(); i++) {
+        std::string t = o.libdirs[i];
+        if (t.empty()) continue;
+        char last = t[t.size() - 1];
+#ifdef _WIN32
+        if (last != '/' && last != '\\') t += '\\';
+#else
+        if (last != '/' && last != '\\')
+            t += (t.find('\\') != std::string::npos && t.find('/') == std::string::npos) ? '\\' : '/';
+#endif
+        t += nm;
+        FILE *f = fopen(t.c_str(), "rb");
+        if (f) { fclose(f); return t; }
+    }
+    return nm;
 }

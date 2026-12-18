@@ -146,6 +146,8 @@ struct InSec {
 
 struct Module {
     std::string name;            /* the file name, as the map and the symbol table show it */
+    std::string lib;             /* the archive it came out of, as the map names it (found path), or empty */
+    std::string dir;             /* the directory it was named with, or empty: the map's "<current directory>" */
     std::vector<InSec> secs;     /* secs[i] is section number i */
     std::vector<Sym>   syms;
     int file_sym;                /* the STT_FILE symbol, or -1 */
@@ -156,6 +158,7 @@ struct Module {
 struct Range {
     std::string name;
     u32 origin, length, used;
+    std::string attr = "RWIX";   /* as the map shows it: R, W, I, X in their places, blank where not given */
 };
 
 struct SecSpec {
@@ -196,6 +199,11 @@ struct Cmd {
     std::vector<std::string> inputs, libdirs;
     /*  The names the preprocessor knows: --define=NAME[=value] on the command line, #define in the file. */
     std::map<std::string, std::string> defines;
+    /*  2026-12-18: `sym = expr;` - a symbol the file gives a value, absolute, or `sym = .;` inside an
+     *  output section's braces, its start or its end. TI's linker defines each as a global that
+     *  wins over an object's own definition; the last of two assignments to one name wins. */
+    struct Assign { std::string name, sec; u32 value; int where; unsigned line; };   /* where: -1 absolute, 0 start, 1 end */
+    std::vector<Assign> assigns;
     /*  lnk6x's own defaults, 1 kB each, where neither the line nor the file names a size. */
     Cmd() : stack_size(0x400), heap_size(0x400), args_size(0), model(0) {}
     bool parse(const std::string &path, std::string &err);
@@ -215,6 +223,7 @@ struct OutSec {
     std::string beside;          /* 1.7: the named section whose range an unnamed one went into (.bss for .neardata) */
     bool debug = false;          /* .debug_line: not allocated, no address, carried into the file after the loaded sections */
     int  rank = -1;              /* its place in the last allocation order */
+    u32  loadaddr = 0;           /* where it is loaded: its address, unless the command file parts load from run */
     std::string load, run;
     OutSec() : type(SHT_NOBITS), flags(0), addr(0), size(0), align(1), entsize(0), offset(0),
                reserve(0), pflags(0), progbits(false) {}
@@ -228,11 +237,13 @@ struct Options {
     size_t cmdpos = 0;                   /* how many inputs came before the command file: its own go there (1.6) */
     std::vector<std::pair<std::string, std::string> > defines;   /* --define=NAME[=value]; an empty value is --undefine (1.6) */
     std::vector<std::string> libdirs;
+    std::vector<std::string> lnames;     /* the inputs named by -l: the map shows where the -i search found them */
     bool ram_model, rom_model, verbose;
     /*  --cgt=7.4.4: lay out what the two versions of lnk6x lay out differently as CCS 5.5's
      *  7.4.4 does, where the default is CCS 7.4's 8.2.2, the bed's oracle. Today that is only
      *  .cinit's alignment and its record table's: 4 against 8 (docs/known.md). */
     bool cgt744 = false;
+    bool map_relocs = false;             /* --map_relocations: add lnk6x's own RELOCATIONS APPLIED table to the map */
     bool map_beside = true;              /* the map is <the output without its extension>.map unless -m names it:
                                             1.9 writes one for every link, refused or not (the user, 2026-12-16) */
     bool model_given, entry_given;       /* whether the command line said so itself */
@@ -244,6 +255,7 @@ struct Options {
 /* demangle.cpp (1.9) */
 std::string demangle(const std::string &mangled);   /* a C++ name as written, or the name as it came */
 std::string base_name(const std::string &name);     /* its last plain identifier: f for _ZN1A1fEv, and for f */
+std::string base_name_of(const std::string &path);  /* map.cpp: a path's last component */
 
 /* archive.cpp */
 struct Archive {
@@ -263,6 +275,7 @@ struct Archive {
      *  underscore, so none matched what an EABI object asks for and the library was passed over in
      *  silence - the link then failed on the names as unresolved. Its leaf, or empty. */
     std::string coff_member;
+    std::string shown;                                 /* its name in the map, as TI's lnk6x writes it */
     Archive() : longnames_at(0) {}
     bool load(const std::string &path, std::string &err);
     bool member(u32 off, Module &m, std::string &err) const;
@@ -307,6 +320,7 @@ struct Link {
      *  had reached by then - the inputs it read, and once laid out the sections and symbols. */
     void write_refused_map();
     void write_relocations(FILE *f) const;
+    std::string map_text();            /* map.cpp: the whole map, in lnk6x's layout */
     bool laid_out = false;
     /*  1.9: **every unresolved name is said, not the first**: each with the objects that refer to it, and
      *  the hints that the objects themselves give (a C++ name against a C definition, a helper TI's
@@ -329,7 +343,9 @@ struct Link {
     void place_cinit();
     /*  Where each piece of .cinit sits, as offsets into it, and what the records say. */
     struct CinitRec { u32 image;      /* offset of the load image */
-                      int out; };     /* the output section it initialises */
+                      int out;        /* the output section it initialises */
+                      u32 size = 0;   /* the load image's bytes */
+                      bool zero = false; };   /* a zero-fill record (7.4.4) rather than an rle image */
     std::vector<CinitRec> cinit_recs;
     std::vector<std::string> cinit_handlers;
     u32 cinit_table_off, cinit_recs_off;
@@ -341,6 +357,16 @@ struct Link {
      *  entries carrying one word folded into the one before. */
     bool compose_exidx(OutSec &o);
     std::vector<int> exidx_input;                 /* the objects' entries, as build_sections found them */
+    /*  The composed table as the map lists it: runs of entries from one input index section, or one
+     *  entry the linker made for a run of code with none (`code`), each at an offset into the table. */
+    struct ExidxLine { int in; const InSec *code; u32 off, size; };
+    std::vector<ExidxLine> exidx_lines;
+    /*  The pieces of .cinit as the map lists them: an image (or zero record), the handler table, the
+     *  record table - kind 0, 1 and 2 - each at an offset into the section. */
+    struct CinitPiece { u32 off, size; int kind; int rec; };
+    std::vector<CinitPiece> cinit_pieces;
+    std::map<std::string, int> common_owner;     /* a COMMON name -> the first module that declared it */
+    std::vector<std::vector<int> > seg_outs;     /* each segment's output sections, as write_image grouped them */
     int exidx_in = -1;                            /* index into `all` of the composed table */
     bool fix_up(bool check_range = true);   /* false: a provisional pass, fields masked unchecked */
     /*  **Far-call trampolines**, lnk6x's `$Tramp$S$$callee` (docs/known.md): a PCR_S21 branch
@@ -356,6 +382,7 @@ struct Link {
         int caller;                      /* index into `all` of the input section it follows */
         int tmod, tsec; u32 toff;        /* the callee's input section and offset: the map's name */
         std::vector<std::pair<int, u32> > calls;   /* (index into `all`, offset) sent through it */
+        bool shortForm = false;          /* the callee is a function: the 16-byte B31 form */
     };
     std::vector<Tramp> tramps;
     bool layout();
@@ -382,6 +409,9 @@ bool elf_read(const u8 *p, size_t n, const std::string &name, Module &m, std::st
 
 /* where a `-l name` is looked for: as given, then each `-i` directory in order */
 std::string find_library(const Options &o, const std::string &nm);
+/*  How the map names a library: a -l name found through an -i directory is that directory, the
+ *  separator and the name - `.\rts6740_elf_eh.lib` for `-i .` - as lnk6x writes it; else as given. */
+std::string library_shown(const Options &o, const std::string &nm);
 
 /* reloc.cpp */
 /*  `range` is set when the refusal is a value that does not fit its field, so that the caller
@@ -394,8 +424,9 @@ u32 reloc_width(u32 type);              /* the bytes the place occupies: 4, 2 fo
  *  more than 2^20 of them either way. Misaligned is "reaches" here - it is not a question a
  *  trampoline answers, and apply_reloc refuses it by name. */
 bool pcr_s21_reaches(u32 P, u32 V);
-/*  The 32 bytes of a trampoline at P to V: `B V` when it reaches, lnk6x's B10 form when not. */
-void tramp_code(u8 *p, u32 V, u32 P);
+/*  The 32 bytes of a trampoline at P to V: `B V` when it reaches, lnk6x's B10 form when not - or, for a
+ *  callee that is a function, its B31 form: 16 bytes of MVK, MVKH, B and NOP 5, then 16 of zeros. */
+void tramp_code(u8 *p, u32 V, u32 P, bool shortForm = false);
 
 inline u16 rd16(const u8 *p) { return (u16)(p[0] | (p[1] << 8)); }
 inline u32 rd32(const u8 *p) { return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
