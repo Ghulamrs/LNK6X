@@ -85,7 +85,20 @@ enum {
     /*  Met in the runtime and in every C++ program, and not applied here: what each one
      *  computes has not been read off the oracle yet, and a relocation applied by guesswork
      *  is a wrong image written in silence. docs/known.md has the measurements so far. */
-    R_C6000_PREL31 = 25, R_C6000_EHTYPE = 28, R_C6000_PCR_H16 = 29, R_C6000_PCR_L16 = 30
+    R_C6000_PREL31 = 25, R_C6000_EHTYPE = 28, R_C6000_PCR_H16 = 29, R_C6000_PCR_L16 = 30,
+    /*  1.11: **markers, not relocations** (SPRAB89A 13.5.1: operation "None", "markers for the C64+ compressor.
+     *  They have no effect under the ABI"). As cl6x 8.2.2, 8.3.13 and 8.5.0 write them, each against its own
+     *  section's symbol:
+     *    ALIGN   where a code section has `.align` of 8 or more (`.align 4` writes none), the addend the
+     *            alignment asked - never more than the section's sh_addralign; its offset may be the section's end
+     *    FPHEAD  at the start of a fetch packet the source gave an explicit `.fphead` directive (the packets the
+     *            assembler compacts itself carry none); the addend is the directive's fields, not an address
+     *    NOCMP   once in a section that must not be compressed: `.nocmp`, or data placed in code
+     *  They compute nothing and change no byte, and TI's own linker places and writes the same with them as
+     *  without. lnk6x moves nothing inside an input section - each is placed whole, at its own sh_addralign - so
+     *  every alignment the assembler laid out stays as it was, and the three are passed over.
+     *  lnk6x 1.10 refused them ("relocation type 253 is not handled"). */
+    R_C6000_ALIGN = 253, R_C6000_FPHEAD = 254, R_C6000_NOCMP = 255
 };
 
 struct Rel { u32 offset; u32 sym; u32 type; i32 addend; };

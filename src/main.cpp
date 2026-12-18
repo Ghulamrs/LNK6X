@@ -104,7 +104,7 @@ void Link::write_map()
     FILE *f = fopen(opt.map.c_str(), "w");
     if (!f) { fprintf(stderr, "lnk6x: warning: the map %s cannot be written\n", opt.map.c_str()); return; }
     fprintf(f, "******************************************************************************\n");
-    fprintf(f, "               GRIDE lnk6x 1.10 - TMS320C6000 linker, TI ELF\n");
+    fprintf(f, "               GRIDE lnk6x 1.11 - TMS320C6000 linker, TI ELF\n");
     fprintf(f, "******************************************************************************\n\n");
     fprintf(f, "OUTPUT FILE NAME:   <%s>\n", opt.out.c_str());
     fprintf(f, "ENTRY POINT SYMBOL: \"%s\"  address: %08x\n\n\n", opt.entry.c_str(), entry_addr);
@@ -199,6 +199,9 @@ void Link::write_relocations(FILE *f) const
         if (t->second.second.size() > 6) objs += " and " + std::to_string(t->second.second.size() - 6) + " more";
         fprintf(f, "%-23s  %5u  %s\n", ty, (unsigned)t->second.first, objs.c_str());
     }
+    /*  1.11: the three markers are counted with the rest, and the map says that nothing was written for them. */
+    if (reloc_tally.count(R_C6000_ALIGN) || reloc_tally.count(R_C6000_FPHEAD) || reloc_tally.count(R_C6000_NOCMP))
+        fprintf(f, "\nR_C6000_ALIGN, R_C6000_FPHEAD and R_C6000_NOCMP are markers: counted, passed over, no byte written\n");
 }
 
 /*  1.9: the map of a link that was refused: why, at the head, and then what the link had reached - the
@@ -209,7 +212,7 @@ void Link::write_refused_map()
     FILE *f = fopen(opt.map.c_str(), "w");
     if (!f) return;
     fprintf(f, "******************************************************************************\n");
-    fprintf(f, "               GRIDE lnk6x 1.10 - TMS320C6000 linker, TI ELF\n");
+    fprintf(f, "               GRIDE lnk6x 1.11 - TMS320C6000 linker, TI ELF\n");
     fprintf(f, "******************************************************************************\n\n");
     fprintf(f, "OUTPUT FILE NAME:   <%s> - NOT WRITTEN, the link was refused:\n\n%s\n\n", opt.out.c_str(), err.c_str());
     fprintf(f, "INPUT FILES READ\n\n");
@@ -241,7 +244,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         // As every program of the toolchain answers it: its name, its number and what it is, then the copyright.
-        if (a == "--version") { printf("lnk6x 1.10 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
+        if (a == "--version") { printf("lnk6x 1.11 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
         if (a == "-o" && i + 1 < argc)      { lk.opt.out = argv[++i]; continue; }
         if (starts(a, "--output_file="))    { lk.opt.out = a.substr(14); continue; }
         if (a == "-m" && i + 1 < argc)      { lk.opt.map = argv[++i]; continue; }

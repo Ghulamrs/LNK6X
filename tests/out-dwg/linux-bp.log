@@ -1,0 +1,4 @@
+SEVERE: Breakpoint 5 could not be enabled. No code is associated with "p.cpp", line 18 in any loaded symbols
+BP add(file,line) refused: JavaException: com.ti.ccstudio.scripting.environment.ScriptingException: Breakpoint 5 could not be enabled. No code is associated with "p.cpp", line 18 in any loaded symbols; add(main) -> 6
+STOP pc=0xc0107bc8 main=0xc0107468 halted=true wall_ms=59
+AFTER pc=0xc0107bc8 a4=6

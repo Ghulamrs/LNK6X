@@ -1,0 +1,4 @@
+RESULT event=cycle.Total count=49899 pc=0xc0107bc8 exit=0xc0107bc8 rc=n/a a4=6 wall_ms=59
+--- stdout:
+x=6
+y=20

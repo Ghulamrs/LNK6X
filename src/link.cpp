@@ -1570,6 +1570,10 @@ bool Link::fix_up(bool check_range)
                     if (std::find(t.second.begin(), t.second.end(), mn) == t.second.end()) t.second.push_back(mn);
                 }
             }
+            /*  A marker (ALIGN, FPHEAD, NOCMP) or R_C6000_NONE writes nothing, and its place may be the section's
+             *  very end: a code section closed by `.align 32` on a boundary carries an ALIGN whose offset is the
+             *  section's size, where `c->data[rl.offset]` is past the last byte. Counted above, then left. */
+            if (reloc_width(rl.type) == 0) continue;
             std::string e2; bool range = false;
             if (!apply_reloc(rl.type, &c->data[rl.offset], c->addr + rl.offset, S, A, static_base, e2, range)) {
                 if (!range) { err = c->name + ": " + e2; return false; }

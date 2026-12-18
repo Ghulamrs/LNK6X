@@ -1,0 +1,94 @@
+q01-bare-flat        ok    1980 bytes
+q02-place-flat       ok    1980 bytes
+q02-place-split      ok    2116 bytes
+q03-bss              ok    2116 bytes
+q04-cross            ok    2156 bytes
+q05-model-ram        ok    2052 bytes
+q05-model-rom        SKIP  missing: rts6740_elf_eh.lib
+q06-near             ok    2224 bytes
+q07-lib              SKIP  missing: rts6740_elf_eh.lib
+q08-runload          ok    2052 bytes
+q09-subsect-flat     ok    1984 bytes
+q09-subsect-named    ok    1984 bytes
+q01-bare-again       ok    1980 bytes
+q11-pcr-mid          ok    2068 bytes
+q12-bss-order        ok    2232 bytes
+q13-const            ok    2096 bytes
+q14-weak             ok    2140 bytes
+q15-far              ok    2224 bytes
+q16-ride             SKIP  missing: rts6740_elf_eh.lib
+q17-pcr-here         SKIP  missing: rts6740_elf_eh.lib
+q17-pcr-moved        SKIP  missing: rts6740_elf_eh.lib
+q18-cinit            SKIP  missing: rts6740_elf_eh.lib
+q30-initarray        SKIP  missing: rts6740_elf_eh.lib
+q30-initarray-ram    SKIP  missing: rts6740_elf_eh.lib
+q31-zero-small       SKIP  missing: rts6740_elf_eh.lib
+q32-zero-far         SKIP  missing: rts6740_elf_eh.lib
+q33-zero-big         SKIP  missing: rts6740_elf_eh.lib
+q34-tie-align        ok    2824 bytes
+q37-tie-input-two    ok    2932 bytes
+q35-initarray-two    SKIP  missing: rts6740_elf_eh.lib
+q35-initarray-rev    SKIP  missing: rts6740_elf_eh.lib
+q36-initarray-sub    SKIP  missing: rts6740_elf_eh.lib
+q19-order-flat       ok    2680 bytes
+q19-order-named      ok    2680 bytes
+q20-flags            ok    2296 bytes
+q21-place            ok    2524 bytes
+q22-odd              ok    2256 bytes
+q23-share            ok    2464 bytes
+q24-two              ok    2324 bytes
+q25-local            ok    2280 bytes
+q26-ranges           ok    1428 bytes
+q27-reach-fwd-in     ok    1124 bytes
+q27-reach-fwd-out    ok    1256 bytes
+q27-reach-margin     ok    1124 bytes
+q27-reach-back-in    ok    1124 bytes
+q27-reach-back-out   ok    1256 bytes
+q28-order            ok    2316 bytes
+q29-later            ok    2280 bytes
+q38-odd              ok    2772 bytes
+q39-gap              ok    2576 bytes
+q10-ar               ok    2084 bytes
+q15-far-744          ok    2224 bytes
+q20-flags-744        ok    2296 bytes
+q21-place-744        ok    2524 bytes
+q22-odd-744          ok    2256 bytes
+q23-share-744        ok    2464 bytes
+q24-two-744          ok    2324 bytes
+q25-local-744        ok    2280 bytes
+q26-ranges-744       ok    1496 bytes
+q27-reach-fwd-in-744 ok    1192 bytes
+q27-reach-fwd-out-744 ok    1324 bytes
+q27-reach-margin-744 ok    1192 bytes
+q27-reach-back-in-744 ok    1192 bytes
+q27-reach-back-out-744 ok    1324 bytes
+q28-order-744        ok    2316 bytes
+q29-later-744        ok    2280 bytes
+q07-lib-744          SKIP  missing: rts6740_elf_eh-744.lib
+q30-initarray-744    SKIP  missing: rts6740_elf_eh-744.lib
+q31-zero-small-744   SKIP  missing: rts6740_elf_eh-744.lib
+q32-zero-far-744     SKIP  missing: rts6740_elf_eh-744.lib
+q33-zero-big-744     SKIP  missing: rts6740_elf_eh-744.lib
+q34-tie-align-744    ok    2824 bytes
+q37-tie-input-two-744 ok    2932 bytes
+q35-initarray-two-744 SKIP  missing: rts6740_elf_eh-744.lib
+q35-initarray-rev-744 SKIP  missing: rts6740_elf_eh-744.lib
+q36-initarray-sub-744 SKIP  missing: rts6740_elf_eh-744.lib
+---
+run.sh: 54 matched, 0 known, 0 differed, 22 skipped
+
+empty-file             ok
+unterminated-memory    ok
+duplicate-definition   ok
+missing-library        ok
+libdir-search          ok
+rom-model-quiet        ok
+far-call               ok
+far-call-rom           ok
+far-call-edge          ok
+far-call-in-reach      ok
+far-branch-s12         ok
+far-branch-s12-rom     ok
+---
+bad.sh: every case said what it should
+make: *** [test] Error 1

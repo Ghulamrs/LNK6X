@@ -52,6 +52,9 @@ const char *reloc_name(u32 type)
     case R_C6000_SBR_GOT_U15_W: return "R_C6000_SBR_GOT_U15_W";
     case R_C6000_SBR_GOT_L16_W: return "R_C6000_SBR_GOT_L16_W";
     case R_C6000_SBR_GOT_H16_W: return "R_C6000_SBR_GOT_H16_W";
+    case R_C6000_ALIGN:   return "R_C6000_ALIGN";
+    case R_C6000_FPHEAD:  return "R_C6000_FPHEAD";
+    case R_C6000_NOCMP:   return "R_C6000_NOCMP";
     default:              return 0;
     }
 }
@@ -60,6 +63,7 @@ u32 reloc_width(u32 type)
 {
     switch (type) {
     case R_C6000_NONE:  return 0;
+    case R_C6000_ALIGN: case R_C6000_FPHEAD: case R_C6000_NOCMP: return 0;   /* markers: no byte is written */
     case R_C6000_ABS16: return 2;
     case R_C6000_ABS8:  return 1;
     default:            return 4;
@@ -187,6 +191,7 @@ static bool apply(u32 type, u8 *p, u32 P, u32 S, i32 A, u32 B, std::string &err)
     u32 V = S + (u32)A;
     switch (type) {
     case R_C6000_NONE:    break;
+    case R_C6000_ALIGN: case R_C6000_FPHEAD: case R_C6000_NOCMP: break;   /* 1.11: markers for a compacting linker - lnk.h */
     case R_C6000_ABS32:   wr32(p, V); break;
     case R_C6000_ABS16:   wr16(p, (u16)V); break;
     case R_C6000_ABS8:    *p = (u8)V; break;

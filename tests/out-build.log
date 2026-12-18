@@ -1,0 +1,8 @@
+clang++ -std=c++14 -O2 -g -Wall -Wextra -Werror -pedantic -MMD -MP -c src/archive.cpp -o ../build/LNK6x/obj/archive.o
+clang++ -std=c++14 -O2 -g -Wall -Wextra -Werror -pedantic -MMD -MP -c src/cmd.cpp -o ../build/LNK6x/obj/cmd.o
+clang++ -std=c++14 -O2 -g -Wall -Wextra -Werror -pedantic -MMD -MP -c src/elf.cpp -o ../build/LNK6x/obj/elf.o
+clang++ -std=c++14 -O2 -g -Wall -Wextra -Werror -pedantic -MMD -MP -c src/image.cpp -o ../build/LNK6x/obj/image.o
+clang++ -std=c++14 -O2 -g -Wall -Wextra -Werror -pedantic -MMD -MP -c src/link.cpp -o ../build/LNK6x/obj/link.o
+clang++ -std=c++14 -O2 -g -Wall -Wextra -Werror -pedantic -MMD -MP -c src/main.cpp -o ../build/LNK6x/obj/main.o
+clang++ -std=c++14 -O2 -g -Wall -Wextra -Werror -pedantic -MMD -MP -c src/reloc.cpp -o ../build/LNK6x/obj/reloc.o
+clang++ -std=c++14 -O2 -g -Wall -Wextra -Werror -pedantic -o build/lnk6x.exe ../build/LNK6x/obj/archive.o ../build/LNK6x/obj/cmd.o ../build/LNK6x/obj/elf.o ../build/LNK6x/obj/image.o ../build/LNK6x/obj/link.o ../build/LNK6x/obj/main.o ../build/LNK6x/obj/reloc.o
