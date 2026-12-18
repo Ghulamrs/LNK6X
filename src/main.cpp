@@ -127,7 +127,7 @@ void Link::write_refused_map()
     /*  the head, then - once the sections were laid out - the map a finished link writes, all with
      *  CRLF line ends as write_map writes them */
     std::string head = "******************************************************************************\n"
-                       "               GRIDE lnk6x 1.12 - TMS320C6000 linker, TI ELF\n"
+                       "               GRIDE lnk6x 1.13 - TMS320C6000 linker, TI ELF\n"
                        "******************************************************************************\n\n"
                        "OUTPUT FILE NAME:   <" + opt.out + "> - NOT WRITTEN, the link was refused:\n\n" + err + "\n\n"
                        "INPUT FILES READ\n\n";
@@ -150,7 +150,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         // As every program of the toolchain answers it: its name, its number and what it is, then the copyright.
-        if (a == "--version") { printf("lnk6x 1.12 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
+        if (a == "--version") { printf("lnk6x 1.13 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
         if (a == "-o" && i + 1 < argc)      { lk.opt.out = argv[++i]; continue; }
         if (starts(a, "--output_file="))    { lk.opt.out = a.substr(14); continue; }
         if (a == "-m" && i + 1 < argc)      { lk.opt.map = argv[++i]; continue; }
