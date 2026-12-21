@@ -1,17 +1,17 @@
 ©2026 G. R. Akhtar - lnk6x, a TMS320C6000 linker
-Release seal, version 1.13, sealed 19-12-2026
+Release seal, version 1.14, sealed 21-12-2026
 Written by tools/seal; check it with `tools/seal check`.
-CRC32  size  file - 10 files, seal 92D09F3B
+CRC32  size  file - 10 files, seal C023B3C4
 ------------------------------------------------------------------
 1EEDF72F      6785  src/archive.cpp
-D8EEF5F5     50927  src/cmd.cpp
+36EEFADB     51556  src/cmd.cpp
 128CBE47      5775  src/demangle.cpp
 ECDC151E      5975  src/elf.cpp
 6579F374     21163  src/image.cpp
-40B4F65C    113713  src/link.cpp
+B1055252    113991  src/link.cpp
 B711D328     25664  src/lnk.h
-7887C85B     14624  src/main.cpp
-DB48A269     26800  src/map.cpp
+FA32FF24     14624  src/main.cpp
+35C98E20     26800  src/map.cpp
 2041BEE5     13898  src/reloc.cpp
 ------------------------------------------------------------------
-Sealed on 19-12-2026
+Sealed on 21-12-2026
