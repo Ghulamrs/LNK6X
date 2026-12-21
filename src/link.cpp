@@ -185,7 +185,7 @@ bool Link::read_inputs()
     }
     cmdMods = mods.size();
     for (size_t mi = 0; mi < mods.size(); mi++) if (!take_module((int)mi)) return false;
-    if (libs.empty()) { add_linker_symbols(); return true; }
+    if (libs.empty()) { add_linker_symbols(); match_coff_names(); return true; }
 
     /*  **An archive is scanned in passes, each pass a walk over its members in the archive's
      *  order, and a member is taken the moment the walk reaches it with a name that is still
@@ -226,6 +226,8 @@ bool Link::read_inputs()
                     const std::string &n = m->second[k];
                     if (defined.find(n) != defined.end()) continue;
                     if (undef.count(n) || std::find(extra.begin(), extra.end(), n) != extra.end()) wanted = true;
+                    /*  1.13: assembly of COFF's days asks for `_printf`, the runtime defines `printf` (match_coff_names) */
+                    else if (undef.count("_" + n) && defined.find("_" + n) == defined.end()) wanted = true;
                 }
                 if (!wanted) continue;
                 Module md;
@@ -240,7 +242,39 @@ bool Link::read_inputs()
         if (!took) break;
     }
     add_linker_symbols();
+    match_coff_names();
     return true;
+}
+
+/*  1.13: **TI COFF's leading underscore, matched.** Under TI's COFF ABI (CCS 3.x, cl6x before 8.0) the C name
+ *  `counter` is `_counter` in assembly, so hand-written assembly of those days defines `_counter` and calls
+ *  `_printf`. Under EABI, which lnk6x links, C's name is `counter`, and the link stopped on "unresolved symbols:
+ *  counter". TI's own cl6x 8.2.2, 8.3.13 and 8.5.0 stop there too (COFF ABI support ended with 8.0), and TI's
+ *  migration notes have the assembly changed; GRIDE takes it as it is (the user, 2026-12-18).
+ *  Only a strong reference that nothing defines is matched, once every input and the runtime's members are read,
+ *  so a real definition always wins: `counter` takes the definition of `_counter`, and `_name` that of `name`.
+ *  A name of two leading underscores is the toolchain's own (__c6xabi_divi, __TI_STACK_END) and is not touched
+ *  either way. Every match is said (main.cpp), so it is never silent. */
+void Link::match_coff_names()
+{
+    std::set<std::string> asked;
+    for (size_t mi = 0; mi < mods.size(); mi++)
+        for (size_t k = 0; k < mods[mi].syms.size(); k++) {
+            const Sym &y = mods[mi].syms[k];
+            if (y.shndx == SHN_UNDEF && !y.name.empty() && (y.info >> 4) == STB_GLOBAL) asked.insert(y.name);
+        }
+    for (std::set<std::string>::const_iterator a = asked.begin(); a != asked.end(); ++a) {
+        const std::string &n = *a;
+        if (defined.find(n) != defined.end() || n.compare(0, 2, "__") == 0) continue;
+        std::string twin;
+        if (n[0] == '_' && n.size() > 1) twin = n.substr(1);       /* assembly's `_printf`, C's `printf` */
+        else twin = "_" + n;                                         /* C's `counter`, assembly's `_counter` */
+        if (twin.compare(0, 2, "__") == 0) continue;
+        std::map<std::string, std::pair<int, int> >::const_iterator d = defined.find(twin);
+        if (d == defined.end()) continue;
+        defined[n] = d->second;
+        coff_matches.push_back(n + " = " + twin + " (" + mods[d->second.first].name + ")");
+    }
 }
 
 /*  The names lnk6x defines itself. It defines each one only when something asks for it - a

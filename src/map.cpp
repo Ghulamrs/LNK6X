@@ -67,7 +67,7 @@ std::string Link::map_text()
         if (lt) strftime(date, sizeof date, "%a %b %d %H:%M:%S %Y", lt);
     }
     line("******************************************************************************");
-    line("               " + pad("GRIDE lnk6x v1.14 - TMS320C6x linker", 48));
+    line("               " + pad("GRIDE lnk6x v1.15 - TMS320C6x linker", 48));
     line("******************************************************************************");
     line(std::string(">> Linked ") + date);
     line("");

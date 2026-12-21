@@ -327,6 +327,13 @@ struct Link {
      *  compilers call). eliminate() collects them; unresolved_report() writes the message. */
     std::map<std::string, std::vector<std::string> > unresolved;
     std::string unresolved_report() const;
+    /*  1.13: **TI COFF's leading underscore, matched** (the user, 2026-12-18: assembly of COFF's days names its
+     *  variables `_counter`, and C asks for `counter`). A name still undefined when the inputs are read is given
+     *  its twin's definition - `counter` the `_counter` an assembly file defines, `_printf` the `printf` the
+     *  runtime defines - and each match is said as a note. match_coff_names() does it; coff_matches holds what
+     *  it did ("counter = _counter (count.obj)"), for main to say. */
+    void match_coff_names();
+    std::vector<std::string> coff_matches;
     /*  1.9: the relocations the final fix_up applied, by type, and the objects that carried them - for the map. */
     std::map<u32, std::pair<u32, std::vector<std::string> > > reloc_tally;
     std::vector<Archive> libs;                   /* the archives read_inputs opened */

@@ -41,6 +41,10 @@ bool Link::run()
         opt.map = (dot != std::string::npos && (slash == std::string::npos || dot > slash) ? opt.out.substr(0, dot) : opt.out) + ".map";
     }
     if (!read_inputs())    return false;
+    /*  1.13: a name matched to its twin across TI COFF's leading underscore (link.cpp, match_coff_names) is said */
+    for (size_t i = 0; i < coff_matches.size(); i++)
+        fprintf(stderr, "lnk6x: note: %s - TI COFF's leading underscore, matched (assembly of COFF's days); under EABI the C name has none\n",
+                coff_matches[i].c_str());
     if (!eliminate())      return false;
     if (!build_sections()) return false;
     if (!layout())         return false;
@@ -127,11 +131,17 @@ void Link::write_refused_map()
     /*  the head, then - once the sections were laid out - the map a finished link writes, all with
      *  CRLF line ends as write_map writes them */
     std::string head = "******************************************************************************\n"
-                       "               GRIDE lnk6x 1.14 - TMS320C6000 linker, TI ELF\n"
+                       "               GRIDE lnk6x 1.15 - TMS320C6000 linker, TI ELF\n"
                        "******************************************************************************\n\n"
                        "OUTPUT FILE NAME:   <" + opt.out + "> - NOT WRITTEN, the link was refused:\n\n" + err + "\n\n"
                        "INPUT FILES READ\n\n";
-    for (size_t m = 0; m < mods.size(); m++) head += "  " + mods[m].name + (m < cmdMods ? "" : "  (from a library)") + "\n";
+    for (size_t m = 0; m < mods.size(); m++) {
+        const std::string &lib = mods[m].lib;            // "memcpy.obj  (from rts6x.lib)"
+        head += "  " + mods[m].name;
+        if (!lib.empty()) head += "  (from " + base_name_of(lib) + ")";
+        else if (m >= cmdMods) head += "  (from a library)";
+        head += "\n";
+    }
     head += "\n";
     if (laid_out) head += map_text();
     FILE *f = fopen(opt.map.c_str(), "wb");
@@ -150,7 +160,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         // As every program of the toolchain answers it: its name, its number and what it is, then the copyright.
-        if (a == "--version") { printf("lnk6x 1.14 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
+        if (a == "--version") { printf("lnk6x 1.15 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
         if (a == "-o" && i + 1 < argc)      { lk.opt.out = argv[++i]; continue; }
         if (starts(a, "--output_file="))    { lk.opt.out = a.substr(14); continue; }
         if (a == "-m" && i + 1 < argc)      { lk.opt.map = argv[++i]; continue; }
