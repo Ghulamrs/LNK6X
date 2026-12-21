@@ -956,6 +956,14 @@ bool Cmd::parse(const std::string &path, std::string &err)
                         return false;
                     }
                 }
+                /*  A subsection written as the output section, `.text:isr > L2`: the lexer breaks on the
+                 *  colon, and the name was `.text` with no range, then `isr > L2` - so a later `.text > DDR`
+                 *  was a second entry nobody read, and .text went wherever it fitted. A colon against the
+                 *  name and a name against the colon join it, as TI's linker reads it. */
+                while (lx.i + 1 < lx.s.size() && lx.s[lx.i] == ':' && (id_char(lx.s[lx.i + 1]) || lx.s[lx.i + 1] == '.')) {
+                    lx.i++;
+                    name += ":" + lx.next();
+                }
                 SecSpec sp;
                 sp.name = name;
                 sp.align = 0; sp.has_align = false;

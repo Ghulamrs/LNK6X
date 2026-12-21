@@ -769,7 +769,10 @@ bool Link::build_sections()
              *  not sections of their own - unless the command file names the full name, which
              *  is what is asked first (the review's N6). */
             int oi = out_index(c.name);
-            if (oi < 0 && base_section(c.name) != c.name) oi = out_index(base_section(c.name));
+            /*  Then each shorter name, as TI's linker matches them: cl6x writes a CODE_SECTION
+             *  function as `.text:isr:retain`, which a command file's `.text:isr` takes. */
+            for (size_t cut = c.name.rfind(':'); oi < 0 && cut != std::string::npos && cut > 0; cut = c.name.rfind(':', cut - 1))
+                oi = out_index(c.name.substr(0, cut));
             if (oi < 0) {
                 OutSec o;
                 o.name = base_section(c.name); o.flags = 0; o.entsize = 0;
