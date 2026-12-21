@@ -179,6 +179,7 @@ bool sec_matches(const std::string &pattern, const std::string &name);
 /*  A subsection joins its base section: `.text:_outc` is part of `.text` unless the command
  *  file names `.text:_outc` itself. */
 std::string base_section(const std::string &name);
+bool zero_filled_section(const std::string &name);   /* link.cpp: an uninitialised section the boot zeroes */
 
 struct Cmd {
     std::vector<Range>   mem;
@@ -352,7 +353,8 @@ struct Link {
     struct CinitRec { u32 image;      /* offset of the load image */
                       int out;        /* the output section it initialises */
                       u32 size = 0;   /* the load image's bytes */
-                      bool zero = false; };   /* a zero-fill record (7.4.4) rather than an rle image */
+                      bool zero = false;      /* a zero-fill record (7.4.4) rather than an rle image */
+                      bool copy = false; };   /* __TI_decompress_none's record: the bytes as they are */
     std::vector<CinitRec> cinit_recs;
     std::vector<std::string> cinit_handlers;
     u32 cinit_table_off, cinit_recs_off;

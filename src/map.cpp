@@ -253,8 +253,8 @@ std::string Link::map_text()
                     Item it; it.addr = base + cp.off; it.size = cp.size; it.generated = true;
                     if (cp.kind == 0) {
                         const CinitRec &r = cinit_recs[cp.rec];
-                        it.text = "(.cinit." + outs[r.out].name + ".load) [load image, compression = " +
-                                  (r.zero ? "zero_init" : "rle") + "]";
+                        it.text = "(.cinit." + outs[r.out].name + ".load) [load image" +
+                                  (r.copy ? std::string("]") : std::string(", compression = ") + (r.zero ? "zero_init" : "rle") + "]");
                     } else it.text = cp.kind == 1 ? "(__TI_handler_table)" : "(__TI_cinit_table)";
                     items.push_back(it);
                     count(linkerGen, c->flags, cp.size);
@@ -407,7 +407,7 @@ std::string Link::map_text()
             const CinitRec &r = cinit_recs[i];
             const OutSec &o = outs[r.out];
             line(fmt("\t%s: load addr=%08x, load size=%08x bytes, run addr=%08x, run size=%08x bytes, compression=%s",
-                     o.name.c_str(), base + r.image, r.size, o.addr, o.size, r.zero ? "zero_init" : "rle"));
+                     o.name.c_str(), base + r.image, r.size, o.addr, o.size, r.zero ? "zero_init" : r.copy ? "copy" : "rle"));
         }
         line("");
         line("");

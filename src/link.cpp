@@ -602,7 +602,7 @@ bool Link::eliminate()
                     for (size_t si = 0; si < mods[mi].secs.size() && !need; si++) {
                         const InSec &x = mods[mi].secs[si];
                         if (x.live && x.type == SHT_NOBITS && x.size && (x.flags & SHF_WRITE) &&
-                            (base_section(x.name) == ".far" || base_section(x.name) == ".bss")) need = true;
+                            zero_filled_section(x.name)) need = true;
                     }
                 if (need && defined.find("__TI_zero_init") == defined.end() && !pull_symbol("__TI_zero_init"))
                     return false;
@@ -1797,6 +1797,19 @@ bool Link::fix_up(bool check_range)
 
 /* ------------------------------------------------------------- .cinit, --rom_model */
 
+/*  **Which uninitialised sections the boot zeroes.** TI's linker zero-fills every writable
+ *  NOBITS section but those it leaves to their owners - the stack, the heap, the CIO buffer,
+ *  the program's arguments, and the sections asked not to be initialised. Not .bss and .far
+ *  alone: a DATA_SECTION object, `hot[]` in `.hotdata`, has its zero-init record in lnk6x
+ *  7.4.4's table (int3mb, 2026-12-21: 4 records, where this wrote 3). */
+bool zero_filled_section(const std::string &name)
+{
+    const std::string b = base_section(name);
+    if (b == ".stack" || b == ".sysmem" || b == ".cio" || b == ".args") return false;
+    return name.compare(0, 10, ".TI.noinit") != 0 && name.compare(0, 14, ".TI.persistent") != 0;
+}
+
+
 namespace {
 
 /*  **lnk6x's escape byte is the least frequent value in the data, the smallest on a tie**
@@ -1868,7 +1881,7 @@ bool Link::compose_cinit()
     std::vector<u8> image;
     /*  What .cinit is made of before it is laid out: a load image, the handler table
      *  (out -1) or a zero-fill record. */
-    struct Piece { std::vector<u8> bytes; u32 align; int out; bool zero = false; };
+    struct Piece { std::vector<u8> bytes; u32 align; int out; bool zero = false, copy = false; };
     std::vector<Piece> pieces;
 
     /*  **An uninitialised .bss or .far is zeroed through .cinit too** - .cio, also
@@ -1881,7 +1894,7 @@ bool Link::compose_cinit()
         for (size_t oi = 0; oi < outs.size(); oi++) {
             const OutSec &o = outs[oi];
             if ((o.flags & SHF_ALLOC) && (o.flags & SHF_WRITE) && o.type == SHT_NOBITS && o.size &&
-                (o.name == ".far" || o.name == ".bss")) zero_outs.push_back((int)oi);
+                zero_filled_section(o.name)) zero_outs.push_back((int)oi);
         }
     const bool zero_records = opt.cgt744 && !zero_outs.empty();
 
@@ -1908,9 +1921,10 @@ bool Link::compose_cinit()
         cinit_handlers.push_back("__TI_decompress_rle24");
         cinit_handlers.push_back("__TI_decompress_none");
     }
-    u8 rle_index = 0, zero_index = 0;
+    u8 rle_index = 0, none_index = 1, zero_index = 0;
     for (size_t h = 0; h < cinit_handlers.size(); h++) {
         if (cinit_handlers[h] == "__TI_decompress_rle24") rle_index = (u8)h;
+        if (cinit_handlers[h] == "__TI_decompress_none") none_index = (u8)h;
         if (cinit_handlers[h] == "__TI_zero_init") zero_index = (u8)h;
     }
 
@@ -1950,6 +1964,19 @@ bool Link::compose_cinit()
         pc.align = opt.cgt744 ? 4 : 1;            /* q18's second image begins at 0x49; 7.4.4 aligns each to 4 (m4-asg-744) */
         pc.bytes.push_back(rle_index);            /* the handler index, rle24 */
         rle24_encode(d, escape_for(d), pc.bytes);
+        /*  **A copy where the runs do not pay**: data with no runs - int3mb's 256 KB of random
+         *  words - grows under rle24 (0x40427 for 0x40320), and lnk6x 7.4.4 writes it as
+         *  __TI_decompress_none's record instead: the index, three bytes of padding, the length
+         *  as a word, then the bytes (`compression=copy`, load 0x40324 for 0x4031c). */
+        if (!(zero && !zero_records) && d.size() + 8 < pc.bytes.size()) {
+            pc.bytes.assign(8, 0);
+            pc.bytes[0] = none_index;
+            const u32 n = (u32)d.size();
+            pc.bytes[4] = (u8)n; pc.bytes[5] = (u8)(n >> 8); pc.bytes[6] = (u8)(n >> 16); pc.bytes[7] = (u8)(n >> 24);
+            pc.bytes.insert(pc.bytes.end(), d.begin(), d.end());
+            pc.align = 4;
+            pc.copy = true;
+        }
         pieces.push_back(pc);
 
         o.type = SHT_NOBITS;                      /* its bytes live in .cinit now */
@@ -1998,7 +2025,7 @@ bool Link::compose_cinit()
             CinitRec r;
             r.image = (u32)image.size();
             r.out = pieces[k].out;
-            r.size = (u32)pieces[k].bytes.size(); r.zero = pieces[k].zero;
+            r.size = (u32)pieces[k].bytes.size(); r.zero = pieces[k].zero; r.copy = pieces[k].copy;
             cp.kind = 0; cp.rec = (int)cinit_recs.size();
             cinit_recs.push_back(r);
         }
