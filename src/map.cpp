@@ -67,7 +67,7 @@ std::string Link::map_text()
         if (lt) strftime(date, sizeof date, "%a %b %d %H:%M:%S %Y", lt);
     }
     line("******************************************************************************");
-    line("               " + pad("GRIDE lnk6x v1.15 - TMS320C6x linker", 48));
+    line("               " + pad("GRIDE lnk6x v1.16 - TMS320C6x linker", 48));
     line("******************************************************************************");
     line(std::string(">> Linked ") + date);
     line("");
@@ -254,7 +254,7 @@ std::string Link::map_text()
                     if (cp.kind == 0) {
                         const CinitRec &r = cinit_recs[cp.rec];
                         it.text = "(.cinit." + outs[r.out].name + ".load) [load image" +
-                                  (r.copy ? std::string("]") : std::string(", compression = ") + (r.zero ? "zero_init" : "rle") + "]");
+                                  (r.copy ? std::string("]") : std::string(", compression = ") + (r.zero ? "zero_init" : r.lzss ? "lzss" : "rle") + "]");
                     } else it.text = cp.kind == 1 ? "(__TI_handler_table)" : "(__TI_cinit_table)";
                     items.push_back(it);
                     count(linkerGen, c->flags, cp.size);
@@ -549,5 +549,108 @@ void Link::write_map()
         out += text[i];
     }
     fwrite(out.data(), 1, out.size(), f);
+    fclose(f);
+}
+
+/*  1.16: --xml_link_info=file - what the link came to, in the elements TI's linker writes: the input files,
+ *  each input section placed (object_component), the output sections (logical_group), the memory ranges with
+ *  what lies in them (placement_map) and the global symbols. */
+void Link::write_xml()
+{
+    FILE *f = fopen(opt.xml.c_str(), "wb");
+    if (!f) { fprintf(stderr, "lnk6x: warning: cannot write %s\n", opt.xml.c_str()); return; }
+    auto esc = [](const std::string &s) {
+        std::string r;
+        for (size_t i = 0; i < s.size(); i++) {
+            if (s[i] == '&') r += "&amp;"; else if (s[i] == '<') r += "&lt;"; else if (s[i] == '>') r += "&gt;";
+            else if (s[i] == '"') r += "&quot;"; else r += s[i];
+        }
+        return r;
+    };
+    fprintf(f, "<?xml version=\"1.0\" encoding=\"ISO-8859-1\" ?>\r\n<link_info>\r\n");
+    fprintf(f, "   <banner>GRIDE lnk6x v1.16 - TMS320C6x linker</banner>\r\n");
+    fprintf(f, "   <link_errors>0x0</link_errors>\r\n");
+    fprintf(f, "   <output_file>%s</output_file>\r\n", esc(opt.out).c_str());
+    fprintf(f, "   <entry_point>\r\n      <name>%s</name>\r\n      <address>0x%x</address>\r\n   </entry_point>\r\n",
+            esc(opt.entry).c_str(), entry_addr);
+    fprintf(f, "   <input_file_list>\r\n");
+    for (size_t m = 0; m < mods.size(); m++) {
+        if ((int)m == lnk_mod) continue;
+        const Module &md = mods[m];
+        fprintf(f, "      <input_file id=\"fl-%u\">\r\n", (unsigned)m + 1);
+        if (!md.lib.empty())
+            fprintf(f, "         <kind>archive</kind>\r\n         <file>%s</file>\r\n", esc(base_name_of(md.lib)).c_str());
+        else
+            fprintf(f, "         <kind>object</kind>\r\n         <file>%s</file>\r\n", esc(md.name).c_str());
+        fprintf(f, "         <name>%s</name>\r\n      </input_file>\r\n", esc(md.name).c_str());
+    }
+    fprintf(f, "   </input_file_list>\r\n   <object_component_list>\r\n");
+    for (size_t i = 0; i < all.size(); i++) {
+        const InSec *c = all[i];
+        if (c->out < 0 || outs[c->out].debug) continue;
+        const OutSec &o = outs[c->out];
+        const u32 load = c->addr + ((o.loadaddr ? o.loadaddr : o.addr) - o.addr);
+        fprintf(f, "      <object_component id=\"oc-%u\">\r\n         <name>%s</name>\r\n", (unsigned)i + 1, esc(c->name).c_str());
+        fprintf(f, "         <load_address>0x%x</load_address>\r\n         <run_address>0x%x</run_address>\r\n"
+                   "         <size>0x%x</size>\r\n", load, c->addr, c->size);
+        if (c->module >= 0 && c->module != lnk_mod) fprintf(f, "         <input_file_ref idref=\"fl-%u\"/>\r\n", (unsigned)c->module + 1);
+        fprintf(f, "      </object_component>\r\n");
+    }
+    fprintf(f, "   </object_component_list>\r\n   <logical_group_list>\r\n");
+    for (size_t i = 0; i < outs.size(); i++) {
+        const OutSec &o = outs[i];
+        if (o.debug) continue;
+        fprintf(f, "      <logical_group id=\"lg-%u\" display=\"on\" color=\"black\">\r\n         <name>%s</name>\r\n",
+                (unsigned)i + 1, esc(o.name).c_str());
+        fprintf(f, "         <load_address>0x%x</load_address>\r\n         <run_address>0x%x</run_address>\r\n"
+                   "         <size>0x%x</size>\r\n         <contents>\r\n", o.loadaddr ? o.loadaddr : o.addr, o.addr, o.size);
+        for (size_t p = 0; p < o.parts.size(); p++)
+            fprintf(f, "            <object_component_ref idref=\"oc-%u\"/>\r\n", (unsigned)o.parts[p] + 1);
+        fprintf(f, "         </contents>\r\n      </logical_group>\r\n");
+    }
+    fprintf(f, "   </logical_group_list>\r\n   <placement_map>\r\n");
+    for (size_t m = 0; m < cmd.mem.size(); m++) {
+        const Range &r = cmd.mem[m];
+        std::vector<std::pair<u32, std::pair<u32, int> > > in;      /* address, size, section */
+        u32 used = 0;
+        for (size_t i = 0; i < outs.size(); i++) {
+            const OutSec &o = outs[i];
+            if (o.debug || !o.size || o.type_kind == SEC_DSECT || o.type_kind == SEC_COPY) continue;
+            const u32 at[2] = { o.addr, (o.loadaddr && o.loadaddr != o.addr) ? o.loadaddr : o.addr };
+            for (int k = 0; k < (at[1] != at[0] ? 2 : 1); k++)
+                if (at[k] >= r.origin && at[k] - r.origin < r.length) { in.push_back(std::make_pair(at[k], std::make_pair(o.size, (int)i))); used += o.size; }
+        }
+        std::sort(in.begin(), in.end());
+        fprintf(f, "      <memory_area display=\"on\" color=\"green\">\r\n         <name>%s</name>\r\n         <page_id>0x0</page_id>\r\n",
+                esc(r.name).c_str());
+        fprintf(f, "         <origin>0x%x</origin>\r\n         <length>0x%x</length>\r\n         <used_space>0x%x</used_space>\r\n"
+                   "         <unused_space>0x%x</unused_space>\r\n", r.origin, r.length, used, r.length > used ? r.length - used : 0);
+        std::string attr;
+        for (size_t k = 0; k < r.attr.size(); k++) if (r.attr[k] != ' ') attr += r.attr[k];
+        fprintf(f, "         <attributes>%s</attributes>\r\n         <usage_details>\r\n", attr.c_str());
+        u32 cur = r.origin;
+        for (size_t k = 0; k <= in.size(); k++) {
+            const u32 next = k < in.size() ? in[k].first : r.origin + r.length;
+            if (next > cur)
+                fprintf(f, "            <available_space>\r\n               <start_address>0x%x</start_address>\r\n"
+                           "               <size>0x%x</size>\r\n            </available_space>\r\n", cur, next - cur);
+            if (k == in.size()) break;
+            fprintf(f, "            <allocated_space>\r\n               <start_address>0x%x</start_address>\r\n"
+                       "               <size>0x%x</size>\r\n               <logical_group_ref idref=\"lg-%u\"/>\r\n"
+                       "            </allocated_space>\r\n", in[k].first, in[k].second.first, (unsigned)in[k].second.second + 1);
+            if (in[k].first + in[k].second.first > cur) cur = in[k].first + in[k].second.first;
+        }
+        fprintf(f, "         </usage_details>\r\n      </memory_area>\r\n");
+    }
+    fprintf(f, "   </placement_map>\r\n   <symbol_table>\r\n");
+    unsigned n = 0;
+    for (std::map<std::string, std::pair<int, int> >::const_iterator d = defined.begin(); d != defined.end(); ++d) {
+        u32 a = 0;
+        std::string keep = err;
+        if (!sym_addr(d->second.first, d->second.second, a)) { err = keep; continue; }
+        fprintf(f, "      <symbol id=\"sm-%u\">\r\n         <name>%s</name>\r\n         <value>0x%x</value>\r\n      </symbol>\r\n",
+                ++n, esc(d->first).c_str(), a);
+    }
+    fprintf(f, "   </symbol_table>\r\n   <title>Link successful</title>\r\n</link_info>\r\n");
     fclose(f);
 }

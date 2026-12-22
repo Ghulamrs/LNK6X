@@ -56,6 +56,7 @@
     <ClCompile Include="src\cmd.cpp" />
     <ClCompile Include="src\demangle.cpp" />
     <ClCompile Include="src\elf.cpp" />
+    <ClCompile Include="src\hex.cpp" />
     <ClCompile Include="src\image.cpp" />
     <ClCompile Include="src\link.cpp" />
     <ClCompile Include="src\main.cpp" />

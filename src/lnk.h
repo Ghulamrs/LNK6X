@@ -141,6 +141,8 @@ struct InSec {
      *  address that is final when composed. Resolved when written, after every section is placed. */
     std::vector<std::pair<int, u32> > exidx_src;
     int  tramp = -1;             /* a far-call trampoline the linker wrote: its index in Link::tramps */
+    int  item = -1;              /* 1.16: the item of its output section's list that took it, -1: by its name */
+    int  home = -1;              /* 1.16: the output section it was given to (a split one's shell), -1 = out */
     int  out;                    /* output section, -1 */
     u32  addr;                   /* run address, once allocated */
     u32  load;                   /* load address: the same unless the command file parts them */
@@ -161,7 +163,46 @@ struct Range {
     std::string name;
     u32 origin, length, used;
     std::string attr = "RWIX";   /* as the map shows it: R, W, I, X in their places, blank where not given */
+    /*  1.16: `fill = n` after the length - what the range holds where no section is: lnk6x writes each
+     *  unused stretch as a section of its own, $fill000 and on. And PAGE n, 0 where the file has none. */
+    u32  fill = 0;
+    bool has_fill = false;
+    int  page = 0;
+    /*  allocation's own (link.cpp): the stretches alignment left free, the ones a fixed address or
+     *  (HIGH) took before the rest were laid, and where (HIGH) placement has come down to */
+    std::vector<std::pair<u32, u32> > gaps, blocks;
+    u32  top = 0;
 };
+
+/*  1.16: where a section goes. `> A`, `> A | B` (the first of them it fits in whole), `>> A | B` (split
+ *  across them), `> 0x11810000` (bound to the address), `(HIGH)` (from the top of the range), PAGE n. */
+struct Place {
+    std::vector<std::string> names;
+    bool fixed = false; u32 addr = 0;
+    bool high = false, split = false;
+    int  page = -1;
+    bool given() const { return fixed || !names.empty(); }
+};
+
+/*  1.16: one thing inside an output section's braces, in the order written:
+ *    INPUT      file(sections): `*(.text:fast)`, `isr.obj(.text)`, `rts.lib<a.obj b.obj>(.text)`, `isr.obj`
+ *    DOT_ADD    `. += n;`             a hole of n bytes
+ *    DOT_ALIGN  `. = align(n);`       a hole up to the next multiple of n
+ *    SYM        `sym = .;`            the address reached, for Cmd::assigns[assign] */
+struct InItem {
+    enum { INPUT, DOT_ADD, DOT_ALIGN, SYM };
+    int kind = INPUT;
+    std::string file;                  /* the object's or the library's name, wildcards * and ?; "*" every file */
+    bool has_members = false;          /* lib<...>: `file` is a library and these are its members */
+    std::vector<std::string> members;
+    std::vector<std::string> secs;     /* section patterns; none: every section of the file */
+    u32 n = 0;
+    int assign = -1;
+    unsigned line = 0;
+    mutable bool used = false;         /* something matched it */
+};
+
+enum { SEC_NORMAL = 0, SEC_NOINIT, SEC_NOLOAD, SEC_DSECT, SEC_COPY };
 
 struct SecSpec {
     std::string name;
@@ -171,13 +212,30 @@ struct SecSpec {
     /*  The input-section list of a `.name : { *(.text:early) *(.text) } > RAM` entry, in the
      *  order it was written: that order is the order the parts are laid down in. A pattern
      *  may end in `*`. Empty when the entry has no list. */
-    std::vector<std::string> inputs;
+    std::vector<InItem> items;
+    bool has_list = false;       /* the entry has braces */
     bool binit = false;          /* table(BINIT): a record in the boot copy table, .binit */
+    /*  1.16 */
+    Place lp, rp;                /* where it is loaded and where it runs; rp not given: the same */
+    u32  palign = 0;             /* palign(n): aligned to n and its size padded to a multiple of n */
+    int  type = SEC_NORMAL;      /* type = NOINIT, NOLOAD, DSECT, COPY */
+    std::vector<std::string> tables;   /* table(name): a copy table of the program's own, in .ovly */
+    int  group = -1;             /* the GROUP or UNION it is a member of: an index into Cmd::groups */
+    bool is_union = false;       /* for a Cmd::groups entry */
+    std::vector<int> members;    /* for a Cmd::groups entry: indices into Cmd::secs, in the order written */
+    unsigned line = 0;
 };
+
+/*  1.16: a section pattern against an input section's name, as TI's linker matches them: `.text` takes
+ *  .text and every .text:sub, `.text:fast` not `.text:faster`; * and ? are wildcards. */
+bool pattern_matches(const std::string &pattern, const std::string &name);
+bool glob_ci(const std::string &pattern, const std::string &name);   /* a file name, case ignored */
 
 /*  `*(.text:early)` against `.text:early`, and `*(.text:*)` against any subsection of .text.
  *  A pattern is a section name, optionally ending in `*`. */
 bool sec_matches(const std::string &pattern, const std::string &name);
+/*  main.cpp: an option a command file may hold too. False: not one of them, or - `why` says - a value it has not. */
+bool apply_cmd_option(struct Options &o, const std::string &a, std::string &why);
 
 /*  A subsection joins its base section: `.text:_outc` is part of `.text` unless the command
  *  file names `.text:_outc` itself. */
@@ -186,6 +244,7 @@ bool zero_filled_section(const std::string &name);   /* link.cpp: an uninitialis
 
 struct Cmd {
     std::vector<Range>   mem;
+    bool forms = false;          /* 1.16: SECTIONS has more in it than `name > RANGE` lines (Link::allocate's order) */
     std::vector<SecSpec> secs;
     u32 stack_size, heap_size;
     u32 args_size;               /* --args=N: a .args of N bytes, __c_args__ at its start; 0 = none */
@@ -206,12 +265,18 @@ struct Cmd {
     /*  2026-12-18: `sym = expr;` - a symbol the file gives a value, absolute, or `sym = .;` inside an
      *  output section's braces, its start or its end. TI's linker defines each as a global that
      *  wins over an object's own definition; the last of two assignments to one name wins. */
-    struct Assign { std::string name, sec; u32 value; int where; unsigned line; };   /* where: -1 absolute, 0 start, 1 end */
+    /*  1.16: and the operators - START(), END(), SIZE(), LOAD_START() and their kin, after a section or a
+     *  GROUP - and `sym = .;` anywhere in the braces. where: -1 absolute, 0 run start, 1 run end, 2 size,
+     *  3 load start, 4 load end, 5 the place the layout reached at that point of the list. */
+    struct Assign { std::string name, sec; u32 value; int where; unsigned line; int group = -1; };
     std::vector<Assign> assigns;
+    std::vector<SecSpec> groups;          /* 1.16: GROUP { } and UNION { }: placement and members */
+    std::vector<std::string> options;     /* 1.16: the -- options the file holds, for main to apply */
+    std::vector<std::string> warnings;    /* said by main, after the options are known */
     /*  lnk6x's own defaults, 1 kB each, where neither the line nor the file names a size. */
     Cmd() : stack_size(0x400), heap_size(0x400), args_size(0), model(0) {}
     bool parse(const std::string &path, std::string &err);
-    Range *range(const std::string &name);
+    Range *range(const std::string &name, int page = -1);
 };
 
 /* ----------------------------------------------------- the output image */
@@ -230,6 +295,23 @@ struct OutSec {
     u32  loadaddr = 0;           /* where it is loaded: its address, unless the command file parts load from run */
     std::string load, run;
     bool binit = false;          /* table(BINIT): copied from its load address by the boot code */
+    /*  1.16 */
+    int  spec = -1;              /* its entry in Cmd::secs, or -1 */
+    int  group = -1;             /* the GROUP or UNION it is a member of */
+    int  type_kind = SEC_NORMAL; /* type = ... */
+    bool fixed_run = false, fixed_load = false;   /* bound to addr / loadaddr by the command file */
+    u32  fixed_addr = 0, fixed_loadaddr = 0;
+    int  shell = -1;             /* a piece of a split section (>>): the section it is a piece of */
+    bool is_shell = false;       /* a split section: its parts are laid in its pieces, and it is not in the image */
+    std::vector<int> pieces;     /* a split section's pieces, one for each range it may use */
+    bool last = false;           /* `>> RANGE`, one range: placed as > places it, listed last in the section table */
+    bool hidden = false;         /* not written to the image's section table: a shell, a piece nothing went to */
+    std::string shown;           /* its name in the image and the map, where that is not `name` */
+    bool filler = false;         /* $fillNNN: a range's unused stretch, written with the range's fill */
+    u32  fill = 0; bool has_fill = false;
+    u32  content = 0;            /* where its inputs and holes end: what follows to its size is padding, zero */
+    bool apart() const { return fixed_load || (!load.empty() && !run.empty() && load != run); }
+    const std::string &label() const { return shown.empty() ? name : shown; }
     OutSec() : type(SHT_NOBITS), flags(0), addr(0), size(0), align(1), entsize(0), offset(0),
                reserve(0), pflags(0), progbits(false) {}
 };
@@ -252,10 +334,26 @@ struct Options {
     bool map_beside = true;              /* the map is <the output without its extension>.map unless -m names it:
                                             1.9 writes one for every link, refused or not (the user, 2026-12-16) */
     bool model_given, entry_given;       /* whether the command line said so itself */
+    /*  1.16: the options a CCS project writes, on the line or in the command file */
+    int  cinit_compression = 0;          /* --cinit_compression=: 0 rle (8.2.2's own), 1 off, 2 lzss */
+    bool zero_init = true;               /* --zero_init=off: the uninitialised sections get no record */
+    bool tramp = true;                   /* --trampolines=off: a call out of reach is refused */
+    bool keep_unused = false;            /* --unused_section_elimination=off */
+    bool warn_sections = false;          /* --warn_sections, -w: said in any case, since 1.6 */
+    std::vector<std::string> retain;     /* --retain=sym, --retain='file(section)' */
+    std::string xml;                     /* --xml_link_info=file */
+    /*  1.16: --hex writes the image as Intel HEX beside the .out, under its name (.hex); --hex=name names it.
+        Empty: none. What hex6x -i -memwidth 8 -romwidth 8 writes (hex.cpp). */
+    std::string hex;
     long stack_size, heap_size, args_size; /* -1 unless the command line gave one */
     Options() : entry("_c_int00"), ram_model(true), rom_model(false), verbose(false),
                 model_given(false), entry_given(false), stack_size(-1), heap_size(-1), args_size(-1) {}
 };
+
+/* hex.cpp (1.16): the .out just written, as Intel HEX at its load addresses - TI's hex6x -i -memwidth 8 -romwidth 8 */
+/* crc_name: hex is the stem, and the file is written as <stem>_XXXX-XXXX.hex - its CRC-32 - which hex then
+   holds; an older <stem>_XXXX-XXXX.hex is removed */
+bool write_intel_hex(const std::string &elf, std::string &hex, bool crc_name, std::string &err);
 
 /* demangle.cpp (1.9) */
 std::string demangle(const std::string &mangled);   /* a C++ name as written, or the name as it came */
@@ -358,7 +456,8 @@ struct Link {
                       int out;        /* the output section it initialises */
                       u32 size = 0;   /* the load image's bytes */
                       bool zero = false;      /* a zero-fill record (7.4.4) rather than an rle image */
-                      bool copy = false; };   /* __TI_decompress_none's record: the bytes as they are */
+                      bool copy = false;      /* __TI_decompress_none's record: the bytes as they are */
+                      bool lzss = false; };   /* 1.16: --cinit_compression=lzss */
     std::vector<CinitRec> cinit_recs;
     std::vector<std::string> cinit_handlers;
     u32 cinit_table_off, cinit_recs_off;
@@ -371,6 +470,18 @@ struct Link {
     int binit_in = -1;                /* index into `all` of the table, or -1 */
     std::vector<int> binit_recs;      /* the output sections it copies, in the table's order */
     bool allocate();
+    /*  1.16 */
+    u32  lay_out(OutSec &o, u32 base, bool commit);          /* a section's parts from base; where it ends */
+    u32  lay_unit(int oi, int gi, u32 at, bool commit);      /* a section, or a GROUP's or UNION's members */
+    /*  table(name): a copy table of the program's own, a piece of .ovly, for copy_in(&name) - the name and
+     *  its index into `all`, in the order the command file first has them */
+    std::vector<std::pair<std::string, int> > ovly_ins;
+    /*  The section table as the image and the map have it, once everything is placed: a split section's
+     *  pieces under their names (.text.1, .text.2) and the section itself gone, a filled range's unused
+     *  stretches ($fill000). Every index into `outs` is renumbered. */
+    void finalize_sections();
+    void fill_bytes(const OutSec &o, u8 *d) const;           /* the fill value over [addr, content) */
+    void write_xml();                                        /* --xml_link_info */
     /*  The unwind index, composed from the objects' entries once the code is placed: sorted
      *  by function address, an EXIDX_CANTUNWIND for every run of code with no entry, and
      *  entries carrying one word folded into the one before. */
@@ -408,6 +519,9 @@ struct Link {
     bool trampolines(bool &added);
     int  tramp_for(int tm, int tsec, u32 toff, u32 P, bool shortForm) const;   /* one of that form in reach of P, or -1 */
     bool compiled(int mod) const;                /* the module is compiled code: its far calls take the B31 form */
+    bool short_call(const InSec *c, const Rel &rl) const;   /* 1.16: a compiled caller in a section of code alone: the 16-byte B31 form */
+    std::map<std::string, bool> warned_fixed;                /* allocate runs more than once: each warning once */
+    mutable std::vector<signed char> pure_code;             /* by output section: -1 not asked, 1 it holds code alone */
     mutable std::vector<signed char> compiled_mods;   /* compiled()'s answers, -1 not yet asked */
     void retarget_tramps();                      /* each one's target from its callee's place */
     /*  Whether a branch from `c` at P to V must go through a trampoline: out of reach, or its

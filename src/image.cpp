@@ -95,7 +95,7 @@ bool Link::write_image()
      *  execute, and across a gap smaller than the next section's alignment (or 8). Grouped by a
      *  stricter rule, q30's .extab took .switch's group past a NOBITS .fardata, was aligned by
      *  .cinit's 8, and its offset drifted 4 from its address - two segments where lnk6x has one. */
-    bool lead_file = false, lead_parted = false;
+    bool lead_file = false, lead_parted = false, tail_run = false;
     u32 load_end = 0;
     for (size_t k = 0, lead = 0, end = 0, flags = 0; k < placed.size(); k++) {
         const OutSec &o = outs[placed[k]];
@@ -117,12 +117,31 @@ bool Link::write_image()
          *  (q40-binit's .fast after .fast2; e15's .text:fast after .farcode, linked by 8.2.2) */
         const bool parted = o.loadaddr && o.loadaddr != o.addr;
         const bool runs_on = parted ? (lead_parted && o.addr == end && o.loadaddr == load_end)
-                                    : (!lead_parted && (o.addr == end || (near && same_x)));
+                                    : (!lead_parted && (o.addr == end || (near && same_x) ||
+                                       /*  1.16: and code after constants across less than 8 bytes: c4's .const ends two bytes
+                                        *  short of .farcode, and lnk6x has them in one segment, R X (u1) */
+                                       (!opt.cgt744 && o.addr > end && o.addr - end < 8 && !((u32)flags & PF_W) && !(o.pflags & PF_W))));
+        /*  1.16: a GROUP's members are one run where they are of one kind, code beside data or not (g4:
+         *  .const and .farcode, one segment of 0x300, R X) */
+        const bool grouped = k > 0 && o.group >= 0 && outs[placed[k - 1]].group == o.group && !parted && !lead_parted &&
+                             o.addr >= end && o.addr - end < (o.align > 8 ? o.align : 8) && start_align[lead] && file == lead_file;
+        /*  1.16: and an uninitialised section straight after a run that is already written and executed is that
+         *  run's end, memory with no file bytes (t5: .hot, code with a COMMON in it, then .bss - one segment,
+         *  0x60 of file and 0x68 of memory; c4) */
+        const bool tail = !file && (lead_file || tail_run) && !parted && !lead_parted && start_align[lead] && o.addr == end &&
+                          ((u32)flags & PF_W) && ((u32)flags & PF_X) && (o.pflags & PF_W) && !(o.pflags & PF_X) &&
+                          o.align <= start_align[lead];
+        if (grouped) {
+            if (o.align > start_align[lead]) start_align[lead] = o.align;
+            flags = f;
+        } else if (tail) {
+            flags = f; lead_file = false; tail_run = true;
+        } else
         if (runs_on && start_align[lead] && file == lead_file && !((f & PF_W) && (f & PF_X)) && fits && same_w) {
             if (o.align > start_align[lead]) start_align[lead] = o.align;
             flags = f;
         } else {
-            lead = k; start_align[k] = o.align ? o.align : 1; flags = o.pflags; lead_file = file;
+            lead = k; start_align[k] = o.align ? o.align : 1; flags = o.pflags; lead_file = file; tail_run = false;
             lead_parted = parted;
         }
         end = o.addr + o.size;
@@ -138,7 +157,9 @@ bool Link::write_image()
     }
     for (size_t k = 0; k < empty.size(); k++) outs[empty[k]].offset = pos;
     for (u32 i = 0; i < nout; i++)                   /* .debug_line: after the loaded sections, no segment */
-        if (outs[i].debug && outs[i].size) { outs[i].offset = pos; pos += outs[i].size; }
+        if ((outs[i].debug || (outs[i].type_kind == SEC_COPY && outs[i].type == SHT_PROGBITS)) && outs[i].size) {   /* 1.16: and type = COPY */
+            outs[i].offset = pos; pos += outs[i].size;
+        }
 
     /*  Nothing with bytes may be left without an offset. Before N3 was found, a section whose
      *  flags said it was not allocated kept offset 0 and its bytes were copied over the ELF
@@ -367,7 +388,8 @@ bool Link::write_image()
         bool file = (o.type != SHT_NOBITS);     /* .c6xabi.exidx is SHT_C6000_UNWIND: file */
         /*  The runs are the ones the offsets were laid out by: a section that began one there
          *  begins a segment here, and every other joins the segment before it. */
-        if (!segs.empty() && seg_file.back() == file && !start_align[k]) {
+        if (!segs.empty() && (seg_file.back() == file || (seg_file.back() && !file)) && !start_align[k]) {
+            seg_file.back() = file;
             Seg &g = segs.back();
             u32 flags = g.flags | o.pflags;
             {
@@ -388,6 +410,16 @@ bool Link::write_image()
         seg_file.push_back(file);
     }
 
+    /*  1.16: the segments in the order of where they are loaded, as lnk6x lists them (lr1, u3: a section
+     *  loaded in DDR and run in L2RAM stands among DDR's). Nothing moves where each is loaded where it runs. */
+    {
+        std::vector<size_t> ord(segs.size());
+        for (size_t i = 0; i < ord.size(); i++) ord[i] = i;
+        std::stable_sort(ord.begin(), ord.end(), [&](size_t a, size_t b) { return segs[a].paddr < segs[b].paddr; });
+        std::vector<Seg> s2; std::vector<std::vector<int> > o2;
+        for (size_t i = 0; i < ord.size(); i++) { s2.push_back(segs[ord[i]]); o2.push_back(seg_outs[ord[i]]); }
+        segs.swap(s2); seg_outs.swap(o2);
+    }
     u32 ph_off = align_up(pos, 4);
     u32 sh_off = ph_off + (u32)segs.size() * 32;
     u32 total  = sh_off + (nout + 6) * 40;
@@ -407,6 +439,10 @@ bool Link::write_image()
     wr16(&f[46], 40); wr16(&f[48], (u16)(nout + 6));
     wr16(&f[50], (u16)(nout + 5));
 
+    /*  1.16: `fill = n` - a section's holes, and a filled range's unused stretches ($fillNNN), hold the value */
+    for (u32 i = 0; i < nout; i++)
+        if (outs[i].type == SHT_PROGBITS && outs[i].has_fill && outs[i].size && outs[i].offset + outs[i].size <= f.size())
+            fill_bytes(outs[i], &f[outs[i].offset]);
     for (size_t i = 0; i < all.size(); i++) {
         InSec *c = all[i];
         if (c->data.empty() || c->out < 0) continue;
