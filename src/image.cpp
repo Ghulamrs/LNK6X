@@ -97,6 +97,7 @@ bool Link::write_image()
      *  stricter rule, q30's .extab took .switch's group past a NOBITS .fardata, was aligned by
      *  .cinit's 8, and its offset drifted 4 from its address - two segments where lnk6x has one. */
     bool lead_file = false, lead_parted = false;
+    u32 load_end = 0;
     for (size_t k = 0, lead = 0, end = 0, flags = 0; k < placed.size(); k++) {
         const OutSec &o = outs[placed[k]];
         if (!o.size) continue;
@@ -112,10 +113,13 @@ bool Link::write_image()
         /*  and never a writable section with a read-only one: q30 under --ram_model has .fardata
          *  (RW) between .extab and .switch, and lnk6x gives it a segment of its own */
         const bool same_w = ((u32)flags & PF_W) == (o.pflags & PF_W);
-        /*  a section loaded apart from where it runs is a segment of its own: its p_paddr is the load place */
+        /*  a section loaded apart from where it runs opens a segment, whose p_paddr is the load place,
+         *  and joins one only where it follows the last both where it runs and where it is loaded
+         *  (q40-binit's .fast after .fast2; e15's .text:fast after .farcode, linked by 8.2.2) */
         const bool parted = o.loadaddr && o.loadaddr != o.addr;
-        if (!parted && !lead_parted && start_align[lead] && file == lead_file && !((f & PF_W) && (f & PF_X)) && fits && same_w &&
-            (o.addr == end || (near && same_x))) {
+        const bool runs_on = parted ? (lead_parted && o.addr == end && o.loadaddr == load_end)
+                                    : (!lead_parted && (o.addr == end || (near && same_x)));
+        if (runs_on && start_align[lead] && file == lead_file && !((f & PF_W) && (f & PF_X)) && fits && same_w) {
             if (o.align > start_align[lead]) start_align[lead] = o.align;
             flags = f;
         } else {
@@ -123,6 +127,7 @@ bool Link::write_image()
             lead_parted = parted;
         }
         end = o.addr + o.size;
+        load_end = (parted ? o.loadaddr : o.addr) + o.size;
     }
 
     u32 pos = 52;
@@ -216,11 +221,28 @@ bool Link::write_image()
     }
 
     u32 first_global = (u32)syms.size();
+    /*  The boot copy table's own name comes first, ahead of the six (q40-binit). */
+    if (binit_in >= 0 && lnk_mod >= 0)
+        for (size_t k = 1; k < mods[lnk_mod].syms.size(); k++) {
+            const Sym &y = mods[lnk_mod].syms[k];
+            if (y.name != "__TI_table_binit") continue;
+            OutSym o;
+            o.name = str.add(y.name); o.value = y.value; o.size = 0;
+            o.info = y.info; o.other = 2;
+            o.shndx = (u16)(y.lnk_out >= 0 ? y.lnk_out + 1 : (int)SHN_ABS);
+            syms.push_back(o);
+        }
     for (int i = 0; i < ninvented; i++) {
         OutSym o;
         o.name = str.add(invented[i]);
         o.value = 0xFFFFFFFFu; o.size = 0;
         o.info = (STB_GLOBAL << 4) | STT_NOTYPE; o.other = 2; o.shndx = SHN_ABS;
+        /*  binit and __binit__ are the boot copy table's address where table(BINIT) made one. */
+        if (lnk_mod >= 0 && (!strcmp(invented[i], "binit") || !strcmp(invented[i], "__binit__")))
+            for (size_t k = 1; k < mods[lnk_mod].syms.size(); k++) {
+                const Sym &y = mods[lnk_mod].syms[k];
+                if (y.name == invented[i] && y.lnk_out >= 0) { o.value = y.value; o.shndx = (u16)(y.lnk_out + 1); }
+            }
         /*  Under --args, __c_args__ is the linker's .args section's start rather than -1. */
         if (cmd.args_size > 0 && lnk_mod >= 0 && !strcmp(invented[i], "__c_args__"))
             for (size_t si = 1; si < mods[lnk_mod].secs.size(); si++) {
@@ -265,6 +287,7 @@ bool Link::write_image()
             const Sym &y = m.syms[k];
             bool already = false;
             for (int i = 0; i < ninvented && !already; i++) already = (y.name == invented[i]);
+            if (binit_in >= 0 && y.name == "__TI_table_binit") already = true;
             if (already) continue;
             OutSym o;
             o.name = str.add(y.name); o.size = 0; o.info = y.info; o.other = 2;

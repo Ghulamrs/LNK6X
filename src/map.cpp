@@ -397,10 +397,13 @@ std::string Link::map_text()
     }
 
     /* ------------------------------------------------------- linker generated tables */
-    if (cinit_in >= 0 && !cinit_recs.empty()) {
-        const u32 base = all[cinit_in]->addr;
+    const bool cinit_table = cinit_in >= 0 && !cinit_recs.empty();
+    if (cinit_table || binit_in >= 0) {
         line("LINKER GENERATED COPY TABLES");
         line("");
+    }
+    if (cinit_table) {
+        const u32 base = all[cinit_in]->addr;
         line(fmt("__TI_cinit_table @ %08x records: %u, size/record: 8, table size: %u", base + cinit_recs_off,
                  (unsigned)cinit_recs.size(), 8u * (unsigned)cinit_recs.size()));
         for (size_t i = 0; i < cinit_recs.size(); i++) {
@@ -409,8 +412,22 @@ std::string Link::map_text()
             line(fmt("\t%s: load addr=%08x, load size=%08x bytes, run addr=%08x, run size=%08x bytes, compression=%s",
                      o.name.c_str(), base + r.image, r.size, o.addr, o.size, r.zero ? "zero_init" : r.copy ? "copy" : "rle"));
         }
+    }
+    if (binit_in >= 0) {
+        line(fmt("binit @ %08x records: %u, size/record: 12, table size: %u", all[binit_in]->addr,
+                 (unsigned)binit_recs.size(), 4u + 12u * (unsigned)binit_recs.size()));
+        for (size_t i = 0; i < binit_recs.size(); i++) {
+            const OutSec &o = outs[binit_recs[i]];
+            line(fmt("\t%s: load addr=%08x, load size=%08x, run addr=%08x, run size=%08x, compression=none",
+                     o.name.c_str(), o.loadaddr ? o.loadaddr : o.addr, o.size, o.addr, o.size));
+        }
+    }
+    if (cinit_table || binit_in >= 0) {
         line("");
         line("");
+    }
+    if (cinit_table) {
+        const u32 base = all[cinit_in]->addr;
         line("LINKER GENERATED HANDLER TABLE");
         line("");
         line(fmt("__TI_handler_table @ %08x records: %u, size/record: 4, table size: %u", base + cinit_table_off,

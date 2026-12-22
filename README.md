@@ -66,6 +66,7 @@ Both kinds of file are called `.cmd`, which is unfortunate but is what each tool
     q06-near        .neardata, .const, .far: near placement and the static base
     q07-lib         a reference into rts6740_elf_eh.lib: which members come, and what they drag
     q08-runload     load address against run address, TI's own trick and not the PE linker's
+    q40-binit       two sections run from RAM and the table(BINIT) boot copy table that copies them
     q15-far         a call 16 MB away: lnk6x's trampoline, byte for byte
     q20-q27         the trampoline's open questions - placement, sharing, naming, reach
 

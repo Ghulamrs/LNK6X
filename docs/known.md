@@ -22,8 +22,8 @@ options. So the trigger taken here is a reference to `__TI_STACK_END`/`__TI_STAC
 
 **The six invented symbols are a fixed list.** `binit`, `__binit__`, `__c_args__`,
 `__TI_pprof_out_hndl`, `__TI_prof_data_start`, `__TI_prof_data_size`, always `SHN_ABS` and
-always `0xFFFFFFFF`. In a link that brings in the runtime, some of them stop being absolute -
-`binit` becomes the address of the boot table - and this linker has no idea yet what decides it.
+always `0xFFFFFFFF` - except `binit` and `__binit__`, which are the boot copy table's address
+where a `table(BINIT)` made one (q40-binit), with `__TI_table_binit` beside them.
 
 ## Rules read rather than understood
 
@@ -290,10 +290,12 @@ Each is a refusal, not a silent wrong answer: the linker says so and stops.
   * `START`, `END`, `SIZE`, `LOAD_START` and the other address operators, `GROUP`, `UNION`,
     `PAGE`, `type = COPY|DSECT|NOLOAD`, and expression assignments in a `SECTIONS` entry. The
     input-section list and subsection form are read now; the rest are not.
-  * Load-against-run placement is implemented to the extent the command file can ask for it,
-    and is untested: q08 was written for it, but its `.fast` has no reference and was eliminated
-    before it could be placed, so the run/load probe currently proves nothing. A probe whose
-    run-placed section is actually referenced would fix that.
+  * Load-against-run placement is implemented to the extent the command file can ask for it.
+    q40-binit holds it with two referenced sections and their `table(BINIT)` boot copy table:
+    a 16-bit record size (12) and count, then load address, run address and size per section,
+    sorted by load address; each load image at its own alignment; and two sections that follow
+    each other where they run and where they are loaded share one segment. A copy table of the
+    program's own, `table(name)`, is refused by name.
   * `--retain`, `--unused_section_elimination=off`, and `.clink` - elimination is always on.
   * `.TI.symbol.alias`, symbol versioning.
   * No `.map` file is written. `-m` is accepted and ignored - and the oracle's map is the
@@ -343,8 +345,9 @@ of 16. What it took, each read off the oracle's map or bytes:
   * **Zero-fill records**: an uninitialised `.far`/`.bss` gets `__TI_zero_init` at handler
     index 0 (rle24 moves to 1) and an 8-byte record, the handler pulled only when needed - a
     pulled member's symbols reach the image even when its code is eliminated.
-  * **`binit`/`__binit__` stay 0xFFFFFFFF**, and the four `.cinit` table names are set before
-    fix_up, not after it: `_auto_init_elf` had been patched with .cinit's start for both bases.
+  * **`binit`/`__binit__` stay 0xFFFFFFFF** without a `table(BINIT)`, and the four `.cinit` table
+    names are set before fix_up, not after it: `_auto_init_elf` had been patched with .cinit's
+    start for both bases.
 
 **Still different from lnk6x, and why q07 is 15 of 16** (superseded 2026-10-03: the
 linker-made entries match - see "Re-pinned by region" below): the index has no linker-made

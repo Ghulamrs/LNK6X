@@ -170,6 +170,7 @@ struct SecSpec {
      *  order it was written: that order is the order the parts are laid down in. A pattern
      *  may end in `*`. Empty when the entry has no list. */
     std::vector<std::string> inputs;
+    bool binit = false;          /* table(BINIT): a record in the boot copy table, .binit */
 };
 
 /*  `*(.text:early)` against `.text:early`, and `*(.text:*)` against any subsection of .text.
@@ -226,6 +227,7 @@ struct OutSec {
     int  rank = -1;              /* its place in the last allocation order */
     u32  loadaddr = 0;           /* where it is loaded: its address, unless the command file parts load from run */
     std::string load, run;
+    bool binit = false;          /* table(BINIT): copied from its load address by the boot code */
     OutSec() : type(SHT_NOBITS), flags(0), addr(0), size(0), align(1), entsize(0), offset(0),
                reserve(0), pflags(0), progbits(false) {}
 };
@@ -360,6 +362,12 @@ struct Link {
     u32 cinit_table_off, cinit_recs_off;
     bool zero_root = false;      /* __TI_zero_init was made a root: a .bss or .far needs zeroing */
     int cinit_in;                     /* index into `all` of the synthetic contribution */
+    /*  table(BINIT): the boot copy table, .binit - a u16 record size (12) and record count, then
+     *  load address, run address and size for each section, in load-address order. */
+    bool compose_binit();
+    void place_binit();
+    int binit_in = -1;                /* index into `all` of the table, or -1 */
+    std::vector<int> binit_recs;      /* the output sections it copies, in the table's order */
     bool allocate();
     /*  The unwind index, composed from the objects' entries once the code is placed: sorted
      *  by function address, an EXIDX_CANTUNWIND for every run of code with no entry, and

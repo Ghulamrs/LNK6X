@@ -436,6 +436,17 @@ void Link::add_linker_symbols()
         y.lnk_out = -1;
         m.syms.push_back(y);
     }
+    /*  table(BINIT) anywhere in the file: lnk6x names the table __TI_table_binit as well as binit and
+     *  __binit__ (q40-binit). place_binit gives the three its address; with no records they stay -1. */
+    bool any_binit = false;
+    for (size_t i = 0; i < cmd.secs.size(); i++) any_binit = any_binit || cmd.secs[i].binit;
+    if (any_binit && defined.find("__TI_table_binit") == defined.end()) {
+        Sym y;
+        y.name = "__TI_table_binit"; y.value = 0xFFFFFFFFu;
+        y.info = (u8)((STB_GLOBAL << 4) | STT_NOTYPE); y.other = 2; y.shndx = SHN_ABS;
+        y.lnk_out = -1;
+        m.syms.push_back(y);
+    }
     /*  2026-12-18: the command file's `sym = expr;` and `sym = .;`. Each wins over an object's own
      *  definition of the name, as TI's linker has it (main = 0x100 in a command file is main, and
      *  8.2.2 says nothing; 7.4.4 warns). */
@@ -768,6 +779,7 @@ bool Link::build_sections()
         o.name = cmd.secs[i].name;
         o.load = cmd.secs[i].load;
         o.run  = cmd.secs[i].run.empty() ? cmd.secs[i].load : cmd.secs[i].run;
+        o.binit = cmd.secs[i].binit;
         o.progbits = cmd.secs[i].has_fill;
         o.type = SHT_NOBITS; o.addr = 0; o.size = 0; o.align = 1; o.offset = 0; o.pflags = 0;
         standard_flags(o.name, o.flags, o.entsize);
@@ -1065,6 +1077,7 @@ bool Link::allocate()
     std::vector<int> order;
     std::vector<std::pair<u32, int> > rest;      /* -size, so a sort puts the big first */
     std::vector<int> held, unnamed;
+    int binit_held = -1;
     for (size_t i = 0; i < outs.size(); i++) {
         if (outs[i].debug) {                      /* carried, not allocated: its parts one after another from 0 */
             u32 at = 0;
@@ -1076,6 +1089,9 @@ bool Link::allocate()
          *  its size - q12's `.mybss` is 0x20 and still follows `.neardata` at 4 (N12). */
         if (outs[i].unnamed) { unnamed.push_back((int)i); continue; }
         if (outs[i].name == ".cinit" || outs[i].name == ".c6xabi.exidx") { held.push_back((int)i); continue; }
+        /*  .binit follows them: a table of load and run addresses, laid after .cinit wherever the
+         *  file names it (e15: .binit > DDR written before .cinit > DDR, and laid after it). */
+        if (outs[i].name == ".binit" && binit_in >= 0) { binit_held = (int)i; continue; }
         /*  The reservation is a floor under the parts, not a term added to them: .sysmem is
          *  0x800 with memory.obj's 8 bytes inside it, and lnk6x lays .stack, a tie by name, first. */
         u32 want = 0;
@@ -1095,7 +1111,8 @@ bool Link::allocate()
     /*  **A section loaded in one range and run from another is given its load place first**: lnk6x
      *  lays every such load image at the head of its range, by size, before anything is laid there
      *  to run (m3-place: .fast 0x60 at FLASH's origin, .fastdata 4 after it, and only then .lut and
-     *  .cinit, which run there) - and its run place in the ordinary order below. */
+     *  .cinit, which run there) - and its run place in the ordinary order below. Each at its own
+     *  alignment: q40-binit's .fast (aligned 4) is loaded at 0xC, straight after .fast2's 12 bytes. */
     for (size_t i = 0; i < outs.size(); i++) outs[i].loadaddr = 0;
     for (size_t k = 0; k < rest.size(); k++) {
         OutSec &o = outs[rest[k].second];
@@ -1109,7 +1126,7 @@ bool Link::allocate()
             if (c->align > al) al = c->align;
         }
         if (!want) continue;
-        const u32 at = align_up(lr->origin + lr->used, al > 8 ? al : 8);
+        const u32 at = align_up(lr->origin + lr->used, al);
         o.loadaddr = at;
         lr->used = at + want - lr->origin;
     }
@@ -1130,6 +1147,7 @@ bool Link::allocate()
         std::stable_sort(un.begin(), un.end(), BiggerOut(outs));
         for (size_t i = 0; i < un.size(); i++) unnamed[i] = un[i].second;
     }
+    if (binit_held >= 0) held.push_back(binit_held);
     for (size_t i = 0; i < held.size(); i++) order.push_back(held[i]);
     for (size_t i = 0; i < unnamed.size(); i++) order.push_back(unnamed[i]);
     for (size_t k = 0; k < order.size(); k++) outs[order[k]].rank = (int)k;
@@ -1342,6 +1360,7 @@ bool Link::allocate()
         }
     }
     set_linker_symbols();
+    place_binit();
 
     std::map<std::string, std::pair<int, int> >::iterator e = defined.find(opt.entry);
     if (!sym_addr(e->second.first, e->second.second, entry_addr)) return false;
@@ -2116,5 +2135,90 @@ void Link::place_cinit()
         else continue;
         y.value = v;
         y.lnk_out = oi;
+    }
+}
+
+/* ------------------------------------------------------------- .binit, table(BINIT) */
+
+/*  **The boot copy table.** A section the command file gives table(BINIT) is loaded at one address
+ *  and copied to its run address by the startup code - _auto_init_elf calls copy_in(binit) before
+ *  main - and the table is what tells it to. lnk6x writes it as .binit: 12 and the record count as
+ *  two 16-bit words, then load address, run address and size per section, sorted by load address
+ *  (e15, b2 against b6 and b8 against b9). An empty section has no record, and with none there is
+ *  no table (q40 with both sections eliminated: .binit empty, binit -1). It is built under either
+ *  model, and for a section whose load and run address are one, which copies onto itself (b4). */
+bool Link::compose_binit()
+{
+    binit_in = -1;
+    u32 n = 0;
+    for (size_t i = 0; i < outs.size(); i++) if (outs[i].binit && !outs[i].parts.empty()) n++;
+    if (!n) return true;
+    InSec *c = new InSec();
+    c->name = ".binit";
+    c->type = SHT_PROGBITS;
+    c->flags = SHF_ALLOC;
+    c->size = 4 + 12 * n;
+    c->align = 8;                 /* q40-binit: 8, though its words need 4 */
+    c->entsize = 0;
+    c->module = lnk_mod;
+    c->index = 0;
+    c->live = true;
+    c->dropped = false;
+    c->addr = 0;
+    c->load = 0;
+    c->data.assign(c->size, 0);
+    all.push_back(c);
+    binit_in = (int)all.size() - 1;
+    /*  Where the file does not name .binit, it is placed as any section the file does not name. */
+    int oi = out_index(".binit");
+    if (oi < 0) {
+        OutSec o;
+        o.name = ".binit";
+        o.unnamed = true;
+        outs.push_back(o);
+        oi = (int)outs.size() - 1;
+    }
+    OutSec &o = outs[oi];
+    o.parts.push_back(binit_in);
+    c->out = oi;
+    o.progbits = true;
+    o.type = SHT_PROGBITS;
+    o.flags = SHF_ALLOC;
+    o.pflags |= PF_R;
+    if (o.align < 8) o.align = 8;
+    return true;
+}
+
+/*  The addresses, once allocate() has made them: each record, and binit, __binit__ and
+ *  __TI_table_binit at the table. */
+void Link::place_binit()
+{
+    if (binit_in < 0) return;
+    InSec *c = all[binit_in];
+    std::vector<std::pair<u32, int> > recs;
+    for (size_t i = 0; i < outs.size(); i++) {
+        const OutSec &o = outs[i];
+        if (!o.binit || o.parts.empty() || (int)i == c->out) continue;
+        recs.push_back(std::make_pair(o.loadaddr ? o.loadaddr : o.addr, (int)i));
+    }
+    std::stable_sort(recs.begin(), recs.end());
+    std::vector<u8> &d = c->data;
+    wr16(&d[0], 12);
+    wr16(&d[2], (u16)recs.size());
+    binit_recs.clear();
+    for (size_t k = 0; k < recs.size(); k++) {
+        const OutSec &o = outs[recs[k].second];
+        wr32(&d[4 + 12 * k], recs[k].first);
+        wr32(&d[8 + 12 * k], o.addr);
+        wr32(&d[12 + 12 * k], o.size);
+        binit_recs.push_back(recs[k].second);
+    }
+    if (lnk_mod < 0) return;
+    Module &m = mods[lnk_mod];
+    for (size_t k = 0; k < m.syms.size(); k++) {
+        Sym &y = m.syms[k];
+        if (y.name != "binit" && y.name != "__binit__" && y.name != "__TI_table_binit") continue;
+        y.value = c->addr;
+        y.lnk_out = c->out;
     }
 }

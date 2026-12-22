@@ -969,12 +969,15 @@ bool Cmd::parse(const std::string &path, std::string &err)
                 sp.align = 0; sp.has_align = false;
                 sp.fill = 0;  sp.has_fill = false;
                 std::string t2 = lx.next();
+                bool attrs = (t2 == ":");              /* .name : load = R, run = R, align = n */
                 if (t2 == ">") {                       /* .name > RANGE */
                     sp.load = lx.next();
                     /*  2026-12-18: `.text > L2 { s0 = .; *(.text) s1 = .; }`, which TI's linker reads.
                      *  Its braces were read as more output sections. */
                     if (lx.peek() == "{") { lx.next(); if (!input_list(lx, sp, *this, path, err)) return false; }
-                } else if (t2 == ":") {                /* .name : load = R, run = R, align = n */
+                    attrs = (lx.peek() == ",");        /* .name > RANGE, table(BINIT) */
+                }
+                if (attrs) {
                     for (;;) {
                         std::string k = lx.peek();
                         if (k == "," ) { lx.next(); continue; }
@@ -997,6 +1000,24 @@ bool Cmd::parse(const std::string &path, std::string &err)
                             if (lx.peek() == "(") lx.next();
                             sp.align = number(lx.next()); sp.has_align = true;
                             if (lx.peek() == ")") lx.next();
+                            continue;
+                        }
+                        /*  table(BINIT): the boot copy table, which the startup code copies before main
+                         *  (link.cpp, compose_binit). A table of the program's own, table(name), is
+                         *  refused by name: it wants copy_in() called on a name this linker does not make. */
+                        if (k == "table" || k == "TABLE") {
+                            lx.next();
+                            std::string t;
+                            if (lx.next() != "(" || (t = lx.next()).empty() || lx.next() != ")") {
+                                err = path + ": SECTIONS: " + name + ": table needs a name in parentheses, table(BINIT)";
+                                return false;
+                            }
+                            if (t != "BINIT") {
+                                err = path + ": SECTIONS: " + name + ": table(" + t + ") - a copy table of the program's own is "
+                                      "not supported yet; table(BINIT), the boot copy table, is";
+                                return false;
+                            }
+                            sp.binit = true;
                             continue;
                         }
                         if (k == "fill" || k == "FILL") {

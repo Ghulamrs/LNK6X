@@ -130,6 +130,12 @@ one far-branch-s12 "R_C6000_PCR_S12 to \"faraway\" (0xc1000000) at q15-s12.obj(.
 one far-branch-s12-rom "does not fit a signed 12-bit field" -- \
     "$CMD/far.cmd" --rom_model -o "$OUT/x.out" "$OUT/q15-s12.obj"
 
+# table(BINIT) is the boot copy table (q40-binit); a copy table of the program's own, which it
+# would hand to copy_in() itself, is refused by name rather than dropped.
+sed 's/table(BINIT)/table(MYCOPY)/' "$CMD/binit.cmd" > "$OUT/table-own.cmd"
+one table-own "table(MYCOPY) - a copy table of the program's own is not supported yet" -- \
+    "$OUT/table-own.cmd" --ram_model -o "$OUT/x.out" "$REF/q40-binit.obj"
+
 echo "---"
 [ "$fail" -eq 0 ] && { echo "bad.sh: every case said what it should"; exit 0; }
 echo "bad.sh: $fail case(s) did not"

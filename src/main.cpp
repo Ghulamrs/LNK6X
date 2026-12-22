@@ -47,6 +47,7 @@ bool Link::run()
                 coff_matches[i].c_str());
     if (!eliminate())      return false;
     if (!build_sections()) return false;
+    if (!compose_binit())  return false;
     if (!layout())         return false;
     /*  Under --rom_model this first pass is provisional - .cinit is not laid yet - so a
      *  field out of range here is not yet a refusal; the pass that writes the image checks. */

@@ -90,3 +90,6 @@ q38-odd|flat.cmd|--ram_model|q38-odd-a q38-odd-b q38-odd-c
 ; q39: .const into the gap .text's alignment leaves after .fardata: its parts take 26 bytes in
 ; input order and 32 laid by size, the gap is 28, and lnk6x lays it after .text instead.
 q39-gap|flat.cmd|--ram_model|q39-gap
+; q40: table(BINIT) - .fast and .fast2 loaded in FLASH, run from L2RAM, and the boot copy table
+; for them in .binit, which binit.cmd places in FLASH
+q40-binit|binit.cmd|--ram_model|q40-binit
