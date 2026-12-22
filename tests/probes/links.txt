@@ -93,3 +93,5 @@ q39-gap|flat.cmd|--ram_model|q39-gap
 ; q40: table(BINIT) - .fast and .fast2 loaded in FLASH, run from L2RAM, and the boot copy table
 ; for them in .binit, which binit.cmd places in FLASH
 q40-binit|binit.cmd|--ram_model|q40-binit
+; q42: a copy record at the tie - .data's rle24 image is exactly the copy's size, and lnk6x writes the copy
+q42-copy-tie|flat.cmd|--rom_model -l rts6740_elf_eh.lib|q42-copy-tie

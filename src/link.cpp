@@ -1991,8 +1991,9 @@ bool Link::compose_cinit()
         /*  **A copy where the runs do not pay**: data with no runs - int3mb's 256 KB of random
          *  words - grows under rle24 (0x40427 for 0x40320), and lnk6x 7.4.4 writes it as
          *  __TI_decompress_none's record instead: the index, three bytes of padding, the length
-         *  as a word, then the bytes (`compression=copy`, load 0x40324 for 0x4031c). */
-        if (!(zero && !zero_records) && d.size() + 8 < pc.bytes.size()) {
+         *  as a word, then the bytes (`compression=copy`, load 0x40324 for 0x4031c). At the tie too: an
+         *  rle image of exactly the copy's size is written as the copy, by both versions (q42-copy-tie). */
+        if (!(zero && !zero_records) && d.size() + 8 <= pc.bytes.size()) {
             pc.bytes.assign(8, 0);
             pc.bytes[0] = none_index;
             const u32 n = (u32)d.size();
