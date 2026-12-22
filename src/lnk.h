@@ -135,6 +135,8 @@ struct InSec {
      *  when it happened to be non-zero - which failed one program and not the next. */
     bool dropped = false;        /* a second copy of a group section: another object had it */
     bool exidx_synth = false;    /* the unwind index the linker composed: its relocations name no symbol */
+    bool retain = false;         /* TI_SHF_RETAIN in .TI.section.flags: kept though nothing refers to it */
+    u8   ti_flags = 0;           /* its byte in .TI.section.flags, carried into the output section's */
     /*  For the unwind index: the (module, symbol) each relocation is against, or (-1, 0) for an
      *  address that is final when composed. Resolved when written, after every section is placed. */
     std::vector<std::pair<int, u32> > exidx_src;

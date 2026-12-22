@@ -12,34 +12,35 @@
 ; Re-pinned 2026-10-08 (review of 2026-10-08, S5/V11), from one whole-image count each: on the box
 ; every runtime probe, 8.2.2 and 7.4.4, differs in no loaded section - .c6xabi.exidx and its
 ; linker-made EXIDX_CANTUNWIND entries included - and the segment table matches. What differs is
-; the attributes blob, .TI.section.flags, the symbol table and its strings, lnk6x's DWARF, and the
-; ELF and section headers that count and place those sections.
+; the attributes blob, the symbol table and its strings, lnk6x's DWARF, and the
+; ELF and section headers that count and place those sections. .TI.section.flags left the pins on
+; 2026-12-22: the image carries its inputs' retain flags as lnk6x does (q44-retain).
 q05-model-rom          elf-header=6 shdrs=360 .c6xabi.attributes=5 .symtab=1573 .strtab=1016 .shstrtab=169 .debug_*=11748
-q07-lib                elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21938 .TI.section.flags=4 .strtab=17403 .shstrtab=182 .debug_*=176996
+q07-lib                elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21938 .strtab=17403 .shstrtab=182 .debug_*=176996
 q16-ride               elf-header=6 shdrs=360 .c6xabi.attributes=5 .symtab=1594 .strtab=1048 .shstrtab=169 .debug_*=11748
-q17-pcr-here           elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21938 .TI.section.flags=4 .strtab=17403 .shstrtab=182 .debug_*=176996
-q17-pcr-moved          elf-header=8 shdrs=389 .c6xabi.attributes=37 .symtab=22416 .TI.section.flags=4 .strtab=17403 .shstrtab=182 .debug_*=176996
-q18-cinit              elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21957 .TI.section.flags=4 .strtab=17424 .shstrtab=182 .debug_*=176996
-q30-initarray          elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21944 .TI.section.flags=4 .strtab=17386 .shstrtab=182 .debug_*=176996
-q30-initarray-ram      elf-header=8 shdrs=387 .c6xabi.attributes=37 .symtab=21023 .TI.section.flags=4 .strtab=16771 .shstrtab=182 .debug_*=167093
-q31-zero-small         elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21945 .TI.section.flags=4 .strtab=17421 .shstrtab=182 .debug_*=176996
-q32-zero-far           elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21947 .TI.section.flags=4 .strtab=17423 .shstrtab=182 .debug_*=176996
-q33-zero-big           elf-header=8 shdrs=390 .c6xabi.attributes=37 .symtab=22415 .TI.section.flags=4 .strtab=17421 .shstrtab=182 .debug_*=176996
-q35-initarray-two      elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21996 .TI.section.flags=4 .strtab=17413 .shstrtab=182 .debug_*=176996
-q35-initarray-rev      elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=22065 .TI.section.flags=4 .strtab=17485 .shstrtab=182 .debug_*=176996
-q36-initarray-sub      elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21946 .TI.section.flags=4 .strtab=17417 .shstrtab=182 .debug_*=176996
-q42-copy-tie           elf-header=8 shdrs=389 .c6xabi.attributes=37 .symtab=21908 .TI.section.flags=4 .strtab=17417 .shstrtab=182 .debug_*=177000
-q07-lib-744            elf-header=7 shdrs=340 .c6xabi.attributes=37 .symtab=20498 .TI.section.flags=4 .strtab=20311 .shstrtab=162 .debug_*=184946
-q30-initarray-744      elf-header=8 shdrs=340 .c6xabi.attributes=37 .symtab=20505 .TI.section.flags=4 .strtab=20307 .shstrtab=162 .debug_*=184946
-q31-zero-small-744     elf-header=8 shdrs=340 .c6xabi.attributes=37 .symtab=20676 .TI.section.flags=4 .strtab=20570 .shstrtab=162 .debug_*=186720
-q32-zero-far-744       elf-header=8 shdrs=338 .c6xabi.attributes=37 .symtab=20685 .TI.section.flags=4 .strtab=20570 .shstrtab=162 .debug_*=186720
-q33-zero-big-744       elf-header=8 shdrs=341 .c6xabi.attributes=37 .symtab=21071 .TI.section.flags=4 .strtab=20570 .shstrtab=162 .debug_*=186720
-q35-initarray-two-744  elf-header=6 shdrs=338 .c6xabi.attributes=37 .symtab=20557 .TI.section.flags=4 .strtab=20248 .shstrtab=162 .debug_*=184946
-q35-initarray-rev-744  elf-header=6 shdrs=342 .c6xabi.attributes=37 .symtab=20617 .TI.section.flags=4 .strtab=20420 .shstrtab=162 .debug_*=184946
-q36-initarray-sub-744  elf-header=8 shdrs=340 .c6xabi.attributes=37 .symtab=20504 .TI.section.flags=4 .strtab=20330 .shstrtab=162 .debug_*=184946
+q17-pcr-here           elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21938 .strtab=17403 .shstrtab=182 .debug_*=176996
+q17-pcr-moved          elf-header=8 shdrs=389 .c6xabi.attributes=37 .symtab=22416 .strtab=17403 .shstrtab=182 .debug_*=176996
+q18-cinit              elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21957 .strtab=17424 .shstrtab=182 .debug_*=176996
+q30-initarray          elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21944 .strtab=17386 .shstrtab=182 .debug_*=176996
+q30-initarray-ram      elf-header=8 shdrs=387 .c6xabi.attributes=37 .symtab=21023 .strtab=16771 .shstrtab=182 .debug_*=167093
+q31-zero-small         elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21945 .strtab=17421 .shstrtab=182 .debug_*=176996
+q32-zero-far           elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21947 .strtab=17423 .shstrtab=182 .debug_*=176996
+q33-zero-big           elf-header=8 shdrs=390 .c6xabi.attributes=37 .symtab=22415 .strtab=17421 .shstrtab=182 .debug_*=176996
+q35-initarray-two      elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21996 .strtab=17413 .shstrtab=182 .debug_*=176996
+q35-initarray-rev      elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=22065 .strtab=17485 .shstrtab=182 .debug_*=176996
+q36-initarray-sub      elf-header=8 shdrs=388 .c6xabi.attributes=37 .symtab=21946 .strtab=17417 .shstrtab=182 .debug_*=176996
+q42-copy-tie           elf-header=8 shdrs=389 .c6xabi.attributes=37 .symtab=21908 .strtab=17417 .shstrtab=182 .debug_*=177000
+q07-lib-744            elf-header=7 shdrs=340 .c6xabi.attributes=37 .symtab=20498 .strtab=20311 .shstrtab=162 .debug_*=184946
+q30-initarray-744      elf-header=8 shdrs=340 .c6xabi.attributes=37 .symtab=20505 .strtab=20307 .shstrtab=162 .debug_*=184946
+q31-zero-small-744     elf-header=8 shdrs=340 .c6xabi.attributes=37 .symtab=20676 .strtab=20570 .shstrtab=162 .debug_*=186720
+q32-zero-far-744       elf-header=8 shdrs=338 .c6xabi.attributes=37 .symtab=20685 .strtab=20570 .shstrtab=162 .debug_*=186720
+q33-zero-big-744       elf-header=8 shdrs=341 .c6xabi.attributes=37 .symtab=21071 .strtab=20570 .shstrtab=162 .debug_*=186720
+q35-initarray-two-744  elf-header=6 shdrs=338 .c6xabi.attributes=37 .symtab=20557 .strtab=20248 .shstrtab=162 .debug_*=184946
+q35-initarray-rev-744  elf-header=6 shdrs=342 .c6xabi.attributes=37 .symtab=20617 .strtab=20420 .shstrtab=162 .debug_*=184946
+q36-initarray-sub-744  elf-header=8 shdrs=340 .c6xabi.attributes=37 .symtab=20504 .strtab=20330 .shstrtab=162 .debug_*=184946
 ; q42 under 7.4.4 also differs in phdrs, with or without the tie: lnk6x 7.4.4 gives the NOBITS .data (all of it in
 ; .cinit) a segment of its own after .sysmem, which ends where it starts, and this linker runs the two together.
-q42-copy-tie-744       elf-header=9 phdrs=67 shdrs=342 .c6xabi.attributes=37 .symtab=20514 .TI.section.flags=4 .strtab=20360 .shstrtab=162 .debug_*=184950
+q42-copy-tie-744       elf-header=9 phdrs=67 shdrs=342 .c6xabi.attributes=37 .symtab=20514 .strtab=20360 .shstrtab=162 .debug_*=184950
 ; q43: lnk6x merges the inputs' build attributes into the image's, and q43-form-c.obj brings
 ; Tag_Tramps_Use_SOC (TI's 278): its block is two bytes longer than the one this linker writes for every
 ; image. The trampolines, .text and the symbol table are lnk6x's.

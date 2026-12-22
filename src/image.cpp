@@ -19,7 +19,6 @@ static const u8 attributes[] = {
     0x8E, 0x02, 0x02, 0x12, 0x00, 0x00, 0x00, 0x63, 0x36, 0x78, 0x61, 0x62,
     0x69, 0x00, 0x01, 0x07, 0x00, 0x00, 0x00, 0x04, 0x08
 };
-static const u8 ti_section_flags[26] = { 0x01 };
 
 /*  The six names lnk6x defines whether or not anything wants them, all absolute and all
  *  0xFFFFFFFF: the startup code tests them rather than calls them. */
@@ -318,7 +317,27 @@ bool Link::write_image()
     }
 
     pos = sym_off + (u32)syms.size() * 16;
-    u32 tif_off = pos;  pos += (u32)sizeof ti_section_flags;
+    /*  .TI.section.flags: the 20-byte header (version 1), a u32 count N, a u16 1, then a flag byte for each section
+     *  0 to N-1 - each output section's inputs' bytes OR-ed together (q44-retain: TI_SHF_RETAIN, 0x02, on .text
+     *  and .mydata2; q42-copy-tie: 0x0a on .text, the runtime's #pragma RETAIN), N one past the last that has
+     *  one; with none, N and the u16 are 0. */
+    std::vector<u8> tif(26, 0);
+    tif[0] = 0x01;
+    {
+        std::vector<u8> fl(nout, 0);
+        u32 last = 0;
+        for (u32 i = 0; i < nout; i++) {
+            for (size_t k = 0; k < outs[i].parts.size(); k++) fl[i] |= all[outs[i].parts[k]]->ti_flags;
+            if (fl[i]) last = i + 1;
+        }
+        if (last) {
+            wr32(&tif[20], last + 1);
+            wr16(&tif[24], 1);
+            tif.resize(26 + last + 1, 0);
+            for (u32 i = 0; i < last; i++) tif[26 + i + 1] = fl[i];
+        }
+    }
+    u32 tif_off = pos;  pos += (u32)tif.size();
     u32 str_off = pos;  pos += (u32)str.s.size();
 
     /* ------------------------------------------------------ the section names */
@@ -401,7 +420,7 @@ bool Link::write_image()
         memcpy(&f[at], &c->data[0], c->data.size());
     }
     memcpy(&f[attr_off], attr, sizeof attr);
-    memcpy(&f[tif_off], ti_section_flags, sizeof ti_section_flags);
+    memcpy(&f[tif_off], &tif[0], tif.size());
     memcpy(&f[str_off], str.s.data(), str.s.size());
     memcpy(&f[shstr_off], shstr.s.data(), shstr.s.size());
     for (size_t i = 0; i < syms.size(); i++) {
@@ -435,7 +454,7 @@ bool Link::write_image()
     wr32(p + 36, 16);
     p += 40;
     wr32(p, n_tif); wr32(p + 4, SHT_TI_SECTION_FLAGS); wr32(p + 16, tif_off);
-    wr32(p + 20, (u32)sizeof ti_section_flags);
+    wr32(p + 20, (u32)tif.size());
     p += 40;
     wr32(p, n_str); wr32(p + 4, SHT_STRTAB); wr32(p + 8, 0x20); wr32(p + 16, str_off);
     wr32(p + 20, (u32)str.s.size()); wr32(p + 36, 1);

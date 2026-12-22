@@ -95,6 +95,21 @@ bool elf_read(const u8 *p, size_t n, const std::string &name, Module &m, std::st
         }
     }
 
+    /*  .TI.section.flags: a 20-byte header (version 1), a u32 count N and a u16 1, then one flag byte for each
+     *  section 0 to N-1. 0x02 is TI_SHF_RETAIN - the `.retain` directive and #pragma RETAIN set it, and
+     *  0x08, TI_SHF_RETAINREFS, comes with the pragma (ofd6x 8.2.2 over objects cl6x made: q44-retain). */
+    for (u16 i = 0; i < shnum; i++) {
+        const u8 *s = sh + (size_t)i * shentsize;
+        if (rd32(s + 4) != SHT_TI_SECTION_FLAGS) continue;
+        u32 off = rd32(s + 16), size = rd32(s + 20);
+        if (size < 26 || off + size > n || p[off] != 1 || rd16(p + off + 24) != 1) continue;
+        u32 count = rd32(p + off + 20);
+        for (u32 k = 0; k < count && k < shnum && 26 + k < size; k++) {
+            m.secs[k].ti_flags = p[off + 26 + k];
+            if (p[off + 26 + k] & 0x02) m.secs[k].retain = true;
+        }
+    }
+
     /* the relocations, filed against the section they apply to */
     for (u16 i = 0; i < shnum; i++) {
         const u8 *s = sh + (size_t)i * shentsize;

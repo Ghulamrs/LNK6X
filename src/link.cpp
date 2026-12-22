@@ -582,7 +582,9 @@ bool Link::eliminate()
             /*  and .stack and .sysmem: lnk6x keeps every input of those two, and the names in them -
              *  boot.obj's `_stack` is in its map though nothing refers to it (q07) */
             const std::string bx = base_section(x.name);
-            if (x.live || x.dropped || (x.name != ".init_array" && bx != ".stack" && bx != ".sysmem")) continue;
+            /*  and a section marked TI_SHF_RETAIN - by `.retain` or #pragma RETAIN, not by its name: an input
+             *  .text:keep1:retain with no flag is dropped by lnk6x like any other (q44-retain) */
+            if (x.live || x.dropped || (x.name != ".init_array" && bx != ".stack" && bx != ".sysmem" && !x.retain)) continue;
             x.live = true;
             work.push_back(std::make_pair((int)mi, (int)si));
         }

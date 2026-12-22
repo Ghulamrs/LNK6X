@@ -98,3 +98,5 @@ q42-copy-tie|flat.cmd|--rom_model -l rts6740_elf_eh.lib|q42-copy-tie
 ; q43: one far callee called from compiled code (q43-form-c, its build attributes cl6x's) and from
 ; hand-written code: a B31 trampoline for the one and a B10 trampoline for the other
 q43-form|far.cmd|--ram_model|q43-form-c q43-form-asm
+; q44: sections nothing refers to, kept where the object marks them TI_SHF_RETAIN (.retain) and not by name
+q44-retain|flat.cmd|--ram_model|q44-retain
