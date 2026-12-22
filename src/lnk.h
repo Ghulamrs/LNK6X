@@ -404,7 +404,9 @@ struct Link {
     std::vector<Tramp> tramps;
     bool layout();
     bool trampolines(bool &added);
-    int  tramp_for(int tm, int tsec, u32 toff, u32 P) const;   /* one in reach of P, or -1 */
+    int  tramp_for(int tm, int tsec, u32 toff, u32 P, bool shortForm) const;   /* one of that form in reach of P, or -1 */
+    bool compiled(int mod) const;                /* the module is compiled code: its far calls take the B31 form */
+    mutable std::vector<signed char> compiled_mods;   /* compiled()'s answers, -1 not yet asked */
     void retarget_tramps();                      /* each one's target from its callee's place */
     /*  Whether a branch from `c` at P to V must go through a trampoline: out of reach, or its
      *  callee's output section laid after the caller's (q20), so not placed when lnk6x asked. */

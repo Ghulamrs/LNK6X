@@ -1554,12 +1554,13 @@ bool Link::sym_addr(int mod, int sym, u32 &a)
 
 /*  A trampoline is to a place - an input section and an offset - not to an address, which
  *  moves with every pass of the layout. */
-int Link::tramp_for(int tm, int tsec, u32 toff, u32 P) const
+int Link::tramp_for(int tm, int tsec, u32 toff, u32 P, bool shortForm) const
 {
     for (size_t t = 0; t < tramps.size(); t++) {
         const Tramp &r = tramps[t];
         const InSec *c = all[r.in];
-        if (r.tmod == tm && r.tsec == tsec && r.toff == toff && c->out >= 0 && pcr_s21_reaches(P, c->addr))
+        if (r.tmod == tm && r.tsec == tsec && r.toff == toff && r.shortForm == shortForm && c->out >= 0 &&
+            pcr_s21_reaches(P, c->addr))
             return (int)t;
     }
     return -1;
@@ -1647,11 +1648,22 @@ static bool compiled_caller(const Module &m)
     return false;
 }
 
+bool Link::compiled(int mod) const
+{
+    if (compiled_mods.size() < mods.size()) compiled_mods.resize(mods.size(), -1);
+    if (compiled_mods[mod] < 0) compiled_mods[mod] = compiled_caller(mods[mod]) ? 1 : 0;
+    return compiled_mods[mod] != 0;
+}
+
+/*  **One trampoline per callee and form**: a compiled caller's goes through B31, a hand-written one's
+ *  through B10, and lnk6x never sends one kind through the other's, whichever call comes first (q43-form,
+ *  the compiled call lower; e26's acall, the hand-written one higher). Each form is ordered, named and
+ *  placed by its own calls, as one callee alone is. */
 bool Link::trampolines(bool &added)
 {
     added = false;
     retarget_tramps();
-    struct Far { u32 P; int in; u32 V; u32 sym; int tm, ts; };
+    struct Far { u32 P; int in; u32 V; u32 sym; int tm, ts; bool form; };
     std::vector<Far> far;
     for (size_t i = 0; i < all.size(); i++) {
         InSec *c = all[i];
@@ -1664,29 +1676,32 @@ bool Link::trampolines(bool &added)
             u32 V = S + (u32)rl.addend, P = c->addr + rl.offset;
             Far f; f.P = P; f.in = (int)i; f.V = V; f.sym = rl.sym;
             callee_of(c->module, rl.sym, f.tm, f.ts);
+            f.form = compiled(c->module);
             if (!wants_tramp(c, P, V, f.tm, f.ts) ||
-                tramp_for(f.tm, mods[f.tm].syms[f.ts].shndx, mods[f.tm].syms[f.ts].value, P) >= 0) continue;
+                tramp_for(f.tm, mods[f.tm].syms[f.ts].shndx, mods[f.tm].syms[f.ts].value, P, f.form) >= 0) continue;
             far.push_back(f);
         }
     }
     struct ByP { bool operator()(const Far &a, const Far &b) const { return a.P < b.P; } };
     std::stable_sort(far.begin(), far.end(), ByP());
-    /* per callee: the lowest call names and orders it; the highest is the caller it follows */
-    std::map<u32, size_t> lowest, highest;
+    /* per callee and form: the lowest call names and orders it; the highest is the caller it follows */
+    std::map<std::pair<u32, bool>, size_t> lowest, highest;
     for (size_t k = 0; k < far.size(); k++) {
-        if (!lowest.count(far[k].V)) lowest[far[k].V] = k;
-        highest[far[k].V] = k;
+        const std::pair<u32, bool> key(far[k].V, far[k].form);
+        if (!lowest.count(key)) lowest[key] = k;
+        highest[key] = k;
     }
     for (size_t kk = far.size(); kk-- > 0; ) {
-        if (lowest[far[kk].V] != kk) continue;
+        const std::pair<u32, bool> key(far[kk].V, far[kk].form);
+        if (lowest[key] != kk) continue;
         const Far &f = far[kk];
-        const Far &h = far[highest[far[kk].V]];
+        const Far &h = far[highest[key]];
         /*  Its own section has one already and still cannot reach it - a caller past 4 MB.
          *  Another would be no nearer: fix_up refuses it by name, and the loop ends. */
         bool own = false;
         for (size_t t = 0; t < tramps.size() && !own; t++)
             own = tramps[t].tmod == f.tm && tramps[t].tsec == (int)mods[f.tm].syms[f.ts].shndx &&
-                  tramps[t].toff == mods[f.tm].syms[f.ts].value && tramps[t].caller == h.in;
+                  tramps[t].toff == mods[f.tm].syms[f.ts].value && tramps[t].shortForm == f.form && tramps[t].caller == h.in;
         if (own) continue;
         InSec *caller = all[h.in];
         const Module &m = mods[all[f.in]->module];
@@ -1705,11 +1720,11 @@ bool Link::trampolines(bool &added)
         c->name = t.name; c->type = SHT_PROGBITS; c->flags = SHF_ALLOC | SHF_EXECINSTR;
         c->size = 32; c->align = 32; c->entsize = 0;
         c->data.assign(32, 0);
-        t.shortForm = compiled_caller(mods[all[f.in]->module]);
+        t.shortForm = f.form;
         tramp_code(&c->data[0], f.V, 0, t.shortForm);
-        /*  In the module of the section it follows - q24's in q24-two-b.obj, whose .text is
-         *  the last of .text, though q24-two-a.obj's call is the lower. */
-        c->module = caller->module; c->index = -1;
+        /*  In the callee's module: q24's in q24-two-b.obj, which defines faraway, though q24-two-a.obj's
+         *  call is the lower; q43-form's two both in q43-form-asm.obj, the compiled caller's included. */
+        c->module = f.tm; c->index = -1;
         c->live = true; c->out = caller->out; c->addr = c->load = 0;
         c->tramp = (int)tramps.size();
         all.push_back(c);
@@ -1765,7 +1780,8 @@ bool Link::fix_up(bool check_range)
             if (rl.type == R_C6000_PCR_S21 && !c->exidx_synth && c->tramp < 0 &&
                 (callee_of(c->module, rl.sym, ctm, cts),
                  wants_tramp(c, c->addr + rl.offset, S + (u32)A, ctm, cts))) {
-                int t = tramp_for(ctm, mods[ctm].syms[cts].shndx, mods[ctm].syms[cts].value, c->addr + rl.offset);
+                int t = tramp_for(ctm, mods[ctm].syms[cts].shndx, mods[ctm].syms[cts].value, c->addr + rl.offset,
+                                  compiled(c->module));
                 /*  Only a branch out of reach is sent there: q20's call to .mycode made a
                  *  trampoline and the map lists it, but the CALLP goes straight to `near`. */
                 if (t >= 0) {

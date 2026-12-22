@@ -40,3 +40,8 @@ q36-initarray-sub-744  elf-header=8 shdrs=340 .c6xabi.attributes=37 .symtab=2050
 ; q42 under 7.4.4 also differs in phdrs, with or without the tie: lnk6x 7.4.4 gives the NOBITS .data (all of it in
 ; .cinit) a segment of its own after .sysmem, which ends where it starts, and this linker runs the two together.
 q42-copy-tie-744       elf-header=9 phdrs=67 shdrs=342 .c6xabi.attributes=37 .symtab=20514 .TI.section.flags=4 .strtab=20360 .shstrtab=162 .debug_*=184950
+; q43: lnk6x merges the inputs' build attributes into the image's, and q43-form-c.obj brings
+; Tag_Tramps_Use_SOC (TI's 278): its block is two bytes longer than the one this linker writes for every
+; image. The trampolines, .text and the symbol table are lnk6x's.
+q43-form               shdrs=1 .c6xabi.attributes=4
+q43-form-744           shdrs=1 .c6xabi.attributes=4
