@@ -136,6 +136,17 @@ sed 's/table(BINIT)/table(MYCOPY)/' "$CMD/binit.cmd" > "$OUT/table-own.cmd"
 one table-own "table(MYCOPY) - a copy table of the program's own is not supported yet" -- \
     "$OUT/table-own.cmd" --ram_model -o "$OUT/x.out" "$REF/q40-binit.obj"
 
+# TI COFF's leading underscore (link.cpp, match_coff_names): C's `count` takes `_count` from the program's own
+# assembly, and C's `lock` is not bound to the `_lock` a library member keeps for itself (the review of 2026-12-21).
+one coff-library-private "unresolved symbol: lock" -- \
+    "$CMD/flat.cmd" --ram_model -o "$OUT/x.out" "$REF/q41-coff-main.obj" "$REF/q41-coff-def.obj" "$REF/q41.lib"
+if "$LNK" "$CMD/flat.cmd" --ram_model -o "$OUT/x.out" "$REF/q41-coff-ok.obj" "$REF/q41-coff-def.obj" "$REF/q41.lib" \
+        > "$OUT/bad-coff-own.log" 2>&1 && grep -qF "note: count = _count (q41-coff-def.obj)" "$OUT/bad-coff-own.log"; then
+    printf '%-22s ok\n' coff-own
+else
+    printf '%-22s FAIL  %s\n' coff-own "$(head -1 "$OUT/bad-coff-own.log")"; fail=$((fail+1))
+fi
+
 echo "---"
 [ "$fail" -eq 0 ] && { echo "bad.sh: every case said what it should"; exit 0; }
 echo "bad.sh: $fail case(s) did not"

@@ -254,7 +254,11 @@ bool Link::read_inputs()
  *  Only a strong reference that nothing defines is matched, once every input and the runtime's members are read,
  *  so a real definition always wins: `counter` takes the definition of `_counter`, and `_name` that of `name`.
  *  A name of two leading underscores is the toolchain's own (__c6xabi_divi, __TI_STACK_END) and is not touched
- *  either way. Every match is said (main.cpp), so it is never silent. */
+ *  either way. Every match is said (main.cpp), so it is never silent.
+ *  **C's `name` takes `_name` only from an object on the command line**, the program's own assembly: the runtime
+ *  keeps its private objects under a leading underscore (_lock.obj's `_lock`, defs.obj's `_ftable`), and a C name
+ *  that is simply missing was bound to them where TI stops with "unresolved symbols remain" (the review of
+ *  2026-12-21, z6). Assembly's `_printf` still takes the runtime's `printf`. */
 void Link::match_coff_names()
 {
     std::set<std::string> asked;
@@ -272,6 +276,7 @@ void Link::match_coff_names()
         if (twin.compare(0, 2, "__") == 0) continue;
         std::map<std::string, std::pair<int, int> >::const_iterator d = defined.find(twin);
         if (d == defined.end()) continue;
+        if (n[0] != '_' && (size_t)d->second.first >= cmdMods) continue;
         defined[n] = d->second;
         coff_matches.push_back(n + " = " + twin + " (" + mods[d->second.first].name + ")");
     }
