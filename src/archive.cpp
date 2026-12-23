@@ -114,9 +114,9 @@ bool Archive::member(u32 off, Module &m, std::string &err) const
     return elf_read(d, msize, leaf, m, err);
 }
 
-/*  A `-l name` is opened as given first - RIDE gives none with a directory, but a command line
+/*  A `-l name` is opened as given first - the IDE gives none with a directory, but a command line
  *  may - and then looked for in each `-i` directory in the order they were written, which is
- *  what lnk6x does with the two RIDE passes it. The separator is the one the directory itself
+ *  what lnk6x does with the two the IDE passes it. The separator is the one the directory itself
  *  spells, and `/` when it spells neither; a Windows path takes `/` too. */
 std::string find_library(const Options &o, const std::string &nm)
 {

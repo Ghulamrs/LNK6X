@@ -254,7 +254,8 @@ bool Link::read_inputs()
  *  Only a strong reference that nothing defines is matched, once every input and the runtime's members are read,
  *  so a real definition always wins: `counter` takes the definition of `_counter`, and `_name` that of `name`.
  *  A name of two leading underscores is the toolchain's own (__c6xabi_divi, __TI_STACK_END) and is not touched
- *  either way. Every match is said (main.cpp), so it is never silent.
+ *  either way. The matches are said (main.cpp: one note for all of them since 1.17, each one in the map), so it is
+ *  never silent.
  *  **C's `name` takes `_name` only from an object on the command line**, the program's own assembly: the runtime
  *  keeps its private objects under a leading underscore (_lock.obj's `_lock`, defs.obj's `_ftable`), and a C name
  *  that is simply missing was bound to them where TI stops with "unresolved symbols remain" (the review of
@@ -278,7 +279,8 @@ void Link::match_coff_names()
         if (d == defined.end()) continue;
         if (n[0] != '_' && (size_t)d->second.first >= cmdMods) continue;
         defined[n] = d->second;
-        coff_matches.push_back(n + " = " + twin + " (" + mods[d->second.first].name + ")");
+        CoffMatch cm; cm.name = n; cm.twin = twin; cm.mod = d->second.first;
+        coff_matches.push_back(cm);
     }
 }
 
@@ -951,7 +953,7 @@ bool Link::build_sections()
     }
     /*  **Only two standard sections are added that the command file does not name**: .fardata
      *  beside a named .far and .rodata beside a named .const, in that order after the named
-     *  ones. q08 and q09 name .far and .const and get both back; q16 (ride.cmd) leaves out the
+     *  ones. q08 and q09 name .far and .const and get both back; q16 leaves out the
      *  unwind sections and does not; q26 and q27 name only their code sections and get
      *  nothing else at all - no .bss, and __TI_STATIC_BASE absolute. The table's order and
      *  flags still hold for what is added. */

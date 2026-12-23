@@ -248,8 +248,8 @@ struct Cmd {
     std::vector<SecSpec> secs;
     u32 stack_size, heap_size;
     u32 args_size;               /* --args=N: a .args of N bytes, __c_args__ at its start; 0 = none */
-    /*  Options written inside the command file. RIDE's kTiLinkCmd puts --rom_model on its
-     *  second line, and a linker that reads options only from its command line links RIDE's
+    /*  Options written inside the command file. The IDE's ti-link.cmd puts --rom_model on its
+     *  second line, and a linker that reads options only from its command line links the IDE's
      *  programs as --ram_model without saying so (the review's N4). 0 = the file said
      *  nothing, 1 = --ram_model, 2 = --rom_model. */
     int model;
@@ -418,10 +418,10 @@ struct Link {
     void resolve_alias(int &mod, int &sym) const;
     void add_linker_symbols();
     void set_linker_symbols();
-    void write_map();
+    bool write_map();                  /* 1.17: whether it was written, for the notes that say "listed in" */
     /*  1.9: **a refused link still writes its map**, with the refusal at the head and whatever the link
      *  had reached by then - the inputs it read, and once laid out the sections and symbols. */
-    void write_refused_map();
+    bool write_refused_map();
     void write_relocations(FILE *f) const;
     std::string map_text();            /* map.cpp: the whole map, in lnk6x's layout */
     bool laid_out = false;
@@ -433,10 +433,19 @@ struct Link {
     /*  1.13: **TI COFF's leading underscore, matched** (the user, 2026-12-18: assembly of COFF's days names its
      *  variables `_counter`, and C asks for `counter`). A name still undefined when the inputs are read is given
      *  its twin's definition - `counter` the `_counter` an assembly file defines, `_printf` the `printf` the
-     *  runtime defines - and each match is said as a note. match_coff_names() does it; coff_matches holds what
-     *  it did ("counter = _counter (count.obj)"), for main to say. */
+     *  runtime defines. match_coff_names() does it; coff_matches holds what it did - the name asked for, the
+     *  definition taken and its module - for the note and the map.
+     *  1.17 (2026-12-23; the user, of a correct link that said a line a name and a line a section, six in all,
+     *  chose "two short notes"): **what a correct link did by itself is one short note a kind** - the names
+     *  matched, the sections the command file does not place that went beside those it does - and the map
+     *  holds each list in full (own_doings_text). say_own_doings() writes the notes once the map is written. */
     void match_coff_names();
-    std::vector<std::string> coff_matches;
+    struct CoffMatch { std::string name, twin; int mod; };
+    std::vector<CoffMatch> coff_matches;
+    std::vector<int> unplaced() const;         /* the sections with something in them that the file does not name */
+    std::string range_at(u32 addr) const;      /* the MEMORY range an address lies in, or empty */
+    std::string own_doings_text(bool names, bool sections) const;   /* map.cpp: the two lists, as the map holds them */
+    void say_own_doings(bool names, bool sections, bool mapped) const;
     /*  1.9: the relocations the final fix_up applied, by type, and the objects that carried them - for the map. */
     std::map<u32, std::pair<u32, std::vector<std::string> > > reloc_tally;
     std::vector<Archive> libs;                   /* the archives read_inputs opened */

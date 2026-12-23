@@ -63,7 +63,7 @@ bool Link::run()
     if (opt.cmdpos > opt.inputs.size()) opt.cmdpos = opt.inputs.size();
     opt.inputs.insert(opt.inputs.begin() + (std::ptrdiff_t)opt.cmdpos, cmd.inputs.begin(), cmd.inputs.end());
     opt.libdirs.insert(opt.libdirs.end(), cmd.libdirs.begin(), cmd.libdirs.end());
-    /*  What the command file said, where the command line did not say it itself. RIDE writes
+    /*  What the command file said, where the command line did not say it itself. The IDE writes
      *  the model into the file and passes none on the line. Which of the two wins when both
      *  speak is not something the bed shows; the line is taken to, as the nearer word. */
     if (!opt.model_given && cmd.model) {
@@ -93,10 +93,8 @@ bool Link::run()
         opt.map = (dot != std::string::npos && (slash == std::string::npos || dot > slash) ? opt.out.substr(0, dot) : opt.out) + ".map";
     }
     if (!read_inputs())    return false;
-    /*  1.13: a name matched to its twin across TI COFF's leading underscore (link.cpp, match_coff_names) is said */
-    for (size_t i = 0; i < coff_matches.size(); i++)
-        fprintf(stderr, "lnk6x: note: %s - TI COFF's leading underscore, matched (assembly of COFF's days); under EABI the C name has none\n",
-                coff_matches[i].c_str());
+    /*  1.13: a name matched to its twin across a leading underscore (link.cpp, match_coff_names) is said - since
+     *  1.17 in one note for all of them, once the map that lists them is written (say_own_doings) */
     if (!eliminate())      return false;
     if (!build_sections()) return false;
     for (size_t i = 0; i < cmd.warnings.size(); i++)
@@ -125,24 +123,17 @@ bool Link::run()
      *  (#10247-D). It goes in the first range with room for it, which is whatever the file lists
      *  first - in TI's board files that is the reset vectors or the ARM's RAM - and was put there
      *  without a word. 1.7: one put beside its relative (link.cpp: .neardata with .bss) is a note,
-     *  which says so. */
-    for (size_t i = 0; i < outs.size(); i++) {
-        const OutSec &o = outs[i];
-        if (!o.unnamed || o.debug || (!o.size && o.parts.empty())) continue;
-        std::string in;
-        for (size_t r = 0; r < cmd.mem.size(); r++)
-            if (o.addr >= cmd.mem[r].origin && o.addr - cmd.mem[r].origin < cmd.mem[r].length) { in = cmd.mem[r].name; break; }
-        if (o.name == ".stack") {                 /* 1.8: made by the linker, as TI's makes it */
-            fprintf(stderr, "lnk6x: note: .stack is not in %s's SECTIONS - it is made all the same, 0x%x bytes (-stack) at "
-                            "0x%08x%s%s%s%s, as TI's linker makes it; name it there (.stack > RANGE) to say where it goes\n",
-                    opt.cmdfile.c_str(), o.size, o.addr, in.empty() ? "" : " in ", in.c_str(),
-                    o.beside.empty() ? "" : ", with ", o.beside.c_str());
-            continue;
-        }
-        if (!o.beside.empty()) {
-            fprintf(stderr, "lnk6x: note: %s is not in %s's SECTIONS - it is put at 0x%08x%s%s, with %s, which the file places "
-                            "there (a section TI's EABI compilers write and a command file of COFF's days does not name)\n",
-                    o.name.c_str(), opt.cmdfile.c_str(), o.addr, in.empty() ? "" : " in ", in.c_str(), o.beside.c_str());
+     *  which says so. 1.17: the ones put beside a relative - .stack, which the linker makes (1.8), among
+     *  them - are one note together, said once the map is written; the warning is as it was. */
+    const std::vector<int> un = unplaced();
+    for (size_t k = 0; k < un.size(); k++) {
+        const OutSec &o = outs[un[k]];
+        if (!o.beside.empty()) continue;
+        const std::string in = range_at(o.addr);
+        if (o.name == ".stack") {                 /* 1.8: made by the linker, as TI's makes it - here with no .bss to go beside */
+            fprintf(stderr, "lnk6x: note: .stack is not placed by %s - it is made at 0x%08x%s%s, 0x%x bytes; "
+                            ".stack > RANGE in SECTIONS says where\n",
+                    base_name_of(opt.cmdfile).c_str(), o.addr, in.empty() ? "" : " in ", in.c_str(), o.size);
             continue;
         }
         fprintf(stderr, "lnk6x: warning: %s is not in %s's SECTIONS - it is put at 0x%08x%s%s, the first range with room for "
@@ -151,9 +142,68 @@ bool Link::run()
     }
     for (size_t i = 0; i < outs.size(); i++) if (!outs[i].loadaddr || !outs[i].size) outs[i].loadaddr = outs[i].addr;
     const bool ok = write_image();
-    if (!opt.map.empty()) write_map();
+    const bool mapped = !opt.map.empty() && write_map();
+    if (ok) say_own_doings(true, true, mapped);
     if (ok && !opt.xml.empty()) write_xml();
     return ok;
+}
+
+std::vector<int> Link::unplaced() const
+{
+    std::vector<int> v;
+    for (size_t i = 0; i < outs.size(); i++) {
+        const OutSec &o = outs[i];
+        if (o.unnamed && !o.debug && (o.size || !o.parts.empty())) v.push_back((int)i);
+    }
+    return v;
+}
+
+std::string Link::range_at(u32 addr) const
+{
+    for (size_t r = 0; r < cmd.mem.size(); r++)
+        if (addr >= cmd.mem[r].origin && addr - cmd.mem[r].origin < cmd.mem[r].length) return cmd.mem[r].name;
+    return std::string();
+}
+
+/*  One note of one screen line: what was done, the items in brackets while the line stays within 120
+ *  characters - then "and N more" - and where the whole list is. */
+static std::string short_note(const std::string &what, const std::vector<std::string> &items, const std::string &where)
+{
+    std::string list, shown;
+    for (size_t k = 1; k <= items.size(); k++) {
+        list += (k > 1 ? ", " : "") + items[k - 1];
+        const std::string all = k < items.size() ? list + " and " + std::to_string(items.size() - k) + " more" : list;
+        if (what.size() + 2 + all.size() + 1 + where.size() <= 120) shown = all;
+    }
+    return what + (shown.empty() ? std::string() : " (" + shown + ")") + where;
+}
+
+/*  1.17 (2026-12-23; the user, of a correct link that said a line a name and a line a section - six lines, each
+ *  longer than the screen - chose "two short notes"): **what a correct link did by itself is one short note a
+ *  kind**, with the files by their names alone, and the whole of it is in the map (map.cpp, own_doings_text):
+ *    names     the names matched to their twins across a leading underscore (1.13), shown as the underscored one
+ *    sections  the sections the command file does not place that went beside those it does (1.7, and .stack, 1.8)
+ *  mapped: the map was written, so the note can say where the list is. A refused link says the names alone. */
+void Link::say_own_doings(bool names, bool sections, bool mapped) const
+{
+    const std::string where = mapped ? " - listed in " + base_name_of(opt.map) : std::string();
+    if (names && !coff_matches.empty()) {
+        std::vector<std::string> v;
+        for (size_t i = 0; i < coff_matches.size(); i++)
+            v.push_back(coff_matches[i].name[0] == '_' ? coff_matches[i].name : coff_matches[i].twin);
+        const std::string what = v.size() == 1 ? "1 name matched without its leading underscore"
+                                               : std::to_string(v.size()) + " names matched without their leading underscore";
+        fprintf(stderr, "lnk6x: note: %s\n", short_note(what, v, where).c_str());
+    }
+    if (!sections) return;
+    std::vector<std::string> v;
+    const std::vector<int> un = unplaced();
+    for (size_t k = 0; k < un.size(); k++) if (!outs[un[k]].beside.empty()) v.push_back(outs[un[k]].name);
+    if (v.empty()) return;
+    const std::string cmdname = base_name_of(opt.cmdfile);
+    const std::string what = v.size() == 1 ? "1 section not in " + cmdname + " was put beside one it places"
+                                           : std::to_string(v.size()) + " sections not in " + cmdname + " were put beside those it places";
+    fprintf(stderr, "lnk6x: note: %s\n", short_note(what, v, where).c_str());
 }
 
 /*  1.9: **what the relocations came to**: the static base the DP-relative ones count from and how far a near
@@ -182,13 +232,13 @@ void Link::write_relocations(FILE *f) const
 
 /*  1.9: the map of a link that was refused: why, at the head, and then what the link had reached - the
  *  inputs it read, and when it had laid the sections out, the whole map as a finished link writes it. */
-void Link::write_refused_map()
+bool Link::write_refused_map()
 {
-    if (opt.map.empty()) return;
+    if (opt.map.empty()) return false;
     /*  the head, then - once the sections were laid out - the map a finished link writes, all with
      *  CRLF line ends as write_map writes them */
     std::string head = "******************************************************************************\n"
-                       "               GRIDE lnk6x 1.16 - TMS320C6000 linker, TI ELF\n"
+                       "               GRIDE lnk6x 1.17 - TMS320C6000 linker, TI ELF\n"
                        "******************************************************************************\n\n"
                        "OUTPUT FILE NAME:   <" + opt.out + "> - NOT WRITTEN, the link was refused:\n\n" + err + "\n\n"
                        "INPUT FILES READ\n\n";
@@ -201,12 +251,14 @@ void Link::write_refused_map()
     }
     head += "\n";
     if (laid_out) head += map_text();
+    else head += own_doings_text(true, false);           /* 1.17: the names matched, which map_text lists otherwise */
     FILE *f = fopen(opt.map.c_str(), "wb");
-    if (!f) return;
+    if (!f) return false;
     std::string out;
     for (size_t i = 0; i < head.size(); i++) { if (head[i] == '\n') out += '\r'; out += head[i]; }
     fwrite(out.data(), 1, out.size(), f);
     fclose(f);
+    return true;
 }
 
 static bool starts(const std::string &a, const char *p) { return a.compare(0, strlen(p), p) == 0; }
@@ -217,7 +269,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         // As every program of the toolchain answers it: its name, its number and what it is, then the copyright.
-        if (a == "--version") { printf("lnk6x 1.16 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
+        if (a == "--version") { printf("lnk6x 1.17 - TMS320C6000 linker, TI ELF\n\xc2\xa9" "2026 G. R. Akhtar\n"); return 0; }
         if (a == "-o" && i + 1 < argc)      { lk.opt.out = argv[++i]; continue; }
         if (starts(a, "--output_file="))    { lk.opt.out = a.substr(14); continue; }
         if (a == "-m" && i + 1 < argc)      { lk.opt.map = argv[++i]; continue; }
@@ -283,9 +335,10 @@ int main(int argc, char **argv)
 
     if (!lk.run()) {
         const std::string why = lk.err;
-        lk.write_refused_map();
+        const bool mapped = lk.write_refused_map();
+        lk.say_own_doings(true, false, mapped);          /* 1.17: the names matched, said of a refused link too */
         fprintf(stderr, "lnk6x: %s\n", why.c_str());
-        if (!lk.opt.map.empty()) fprintf(stderr, "lnk6x: note: the map %s says what the link had reached\n", lk.opt.map.c_str());
+        if (mapped) fprintf(stderr, "lnk6x: note: the map %s says what the link had reached\n", lk.opt.map.c_str());   /* 1.17: when it was written */
         return 1;
     }
     /*  1.16: the image as Intel HEX, for a device programmer. A refused link writes none, and a .hex that

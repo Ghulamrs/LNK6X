@@ -4,6 +4,9 @@
  *  8.2.2 (CCS 7.4) by default and 7.4.4 (CCS 5.5) under --cgt=7.4.4 - and tests/mapdiff.py links
  *  the bed's probes with both linkers and diffs the two maps. Only the banner's tool line and its
  *  date name this linker rather than TI's; docs/known.md lists what else can differ and why.
+ *  1.17: after TI's last line come two lists of lnk6x's own, in a link that did what they list and in no
+ *  other - the names it matched across a leading underscore, the sections the command file does not place
+ *  (own_doings_text).
  */
 #include "lnk.h"
 #include <algorithm>
@@ -67,7 +70,7 @@ std::string Link::map_text()
         if (lt) strftime(date, sizeof date, "%a %b %d %H:%M:%S %Y", lt);
     }
     line("******************************************************************************");
-    line("               " + pad("GRIDE lnk6x v1.16 - TMS320C6x linker", 48));
+    line("               " + pad("GRIDE lnk6x v1.17 - TMS320C6x linker", 48));
     line("******************************************************************************");
     line(std::string(">> Linked ") + date);
     line("");
@@ -522,11 +525,69 @@ std::string Link::map_text()
     table("GLOBAL SYMBOLS: SORTED BY Symbol Address ", byAddr);
     line("");
     line(fmt("[%u symbols]", (unsigned)syms.size()));
+    /*  1.17: after TI's layout, what this link did by itself - when it did any of it */
+    const std::string own = own_doings_text(true, true);
+    if (!own.empty()) { line(""); line(""); m += own; }
+    return m;
+}
+
+/*  1.17 (2026-12-23; the user chose "two short notes" for what a correct link says of these, the full list in
+ *  the map only): **what the link did by itself, in full.** Two lists of lnk6x's own, written after TI's layout
+ *  and only when there is something in them:
+ *    NAMES MATCHED WITHOUT THEIR LEADING UNDERSCORE (1.13)   each name asked for, the definition it was given
+ *                                                            and the object that holds it (library : member)
+ *    SECTIONS THE COMMAND FILE DOES NOT PLACE (1.6, 1.7, 1.8) each with its address, its length, the MEMORY
+ *                                                            range and why there: beside the section the file
+ *                                                            does place, or the first range with room
+ *  On screen each is one short note (main.cpp, say_own_doings); the section with no relative keeps its warning. */
+std::string Link::own_doings_text(bool names, bool sections) const
+{
+    std::string m;
+    auto line = [&](const std::string &s) { m += s; m += '\n'; };
+    if (names && !coff_matches.empty()) {
+        size_t a = strlen("name asked for"), b = strlen("definition taken");
+        for (size_t i = 0; i < coff_matches.size(); i++) {
+            a = std::max(a, coff_matches[i].name.size());
+            b = std::max(b, coff_matches[i].twin.size());
+        }
+        line("NAMES MATCHED WITHOUT THEIR LEADING UNDERSCORE");
+        line("");
+        line(pad("name asked for", a) + "  " + pad("definition taken", b) + "  defined in");
+        line(std::string(a, '-') + "  " + std::string(b, '-') + "  ----------");
+        for (size_t i = 0; i < coff_matches.size(); i++) {
+            const CoffMatch &c = coff_matches[i];
+            const Module &md = mods[c.mod];
+            line(pad(c.name, a) + "  " + pad(c.twin, b) + "  " + (md.lib.empty() ? md.name : base_name_of(md.lib) + " : " + md.name));
+        }
+        line("");
+        line(coff_matches.size() == 1 ? std::string("[1 name]") : fmt("[%u names]", (unsigned)coff_matches.size()));
+    }
+    const std::vector<int> un = sections ? unplaced() : std::vector<int>();
+    if (!un.empty()) {
+        if (!m.empty()) { line(""); line(""); }
+        size_t a = strlen("section"), b = strlen("range");
+        for (size_t k = 0; k < un.size(); k++) {
+            a = std::max(a, outs[un[k]].name.size());
+            b = std::max(b, range_at(outs[un[k]].addr).size());
+        }
+        line("SECTIONS THE COMMAND FILE DOES NOT PLACE");
+        line("");
+        line(pad("section", a) + "  origin    length    " + pad("range", b) + "  placed");
+        line(std::string(a, '-') + "  --------  --------  " + std::string(b, '-') + "  ------");
+        for (size_t k = 0; k < un.size(); k++) {
+            const OutSec &o = outs[un[k]];
+            std::string how = o.beside.empty() ? std::string("the first range with room") : "beside " + o.beside;
+            if (o.name == ".stack") how += ", made by the linker";
+            line(pad(o.name, a) + fmt("  %08x  %08x  ", o.addr, o.size) + pad(range_at(o.addr), b) + "  " + how);
+        }
+        line("");
+        line(un.size() == 1 ? std::string("[1 section]") : fmt("[%u sections]", (unsigned)un.size()));
+    }
     return m;
 }
 
 /*  The map, as lnk6x writes it: CRLF line ends on every host, as the Windows tool does. */
-void Link::write_map()
+bool Link::write_map()
 {
     std::string text = map_text();
     if (opt.map_relocs) {
@@ -541,7 +602,7 @@ void Link::write_map()
         }
     }
     FILE *f = fopen(opt.map.c_str(), "wb");
-    if (!f) { fprintf(stderr, "lnk6x: warning: the map %s cannot be written\n", opt.map.c_str()); return; }
+    if (!f) { fprintf(stderr, "lnk6x: warning: the map %s cannot be written\n", opt.map.c_str()); return false; }
     std::string out;
     out.reserve(text.size() + text.size() / 16);
     for (size_t i = 0; i < text.size(); i++) {
@@ -550,6 +611,7 @@ void Link::write_map()
     }
     fwrite(out.data(), 1, out.size(), f);
     fclose(f);
+    return true;
 }
 
 /*  1.16: --xml_link_info=file - what the link came to, in the elements TI's linker writes: the input files,
@@ -568,7 +630,7 @@ void Link::write_xml()
         return r;
     };
     fprintf(f, "<?xml version=\"1.0\" encoding=\"ISO-8859-1\" ?>\r\n<link_info>\r\n");
-    fprintf(f, "   <banner>GRIDE lnk6x v1.16 - TMS320C6x linker</banner>\r\n");
+    fprintf(f, "   <banner>GRIDE lnk6x v1.17 - TMS320C6x linker</banner>\r\n");
     fprintf(f, "   <link_errors>0x0</link_errors>\r\n");
     fprintf(f, "   <output_file>%s</output_file>\r\n", esc(opt.out).c_str());
     fprintf(f, "   <entry_point>\r\n      <name>%s</name>\r\n      <address>0x%x</address>\r\n   </entry_point>\r\n",
